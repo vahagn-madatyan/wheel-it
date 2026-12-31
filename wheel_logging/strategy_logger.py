@@ -1,5 +1,4 @@
 from pathlib import Path
-from datetime import datetime
 from core.utils import get_ny_timestamp
 import json
 
@@ -48,7 +47,7 @@ class StrategyLogger:
     def set_filtered_symbols(self, symbols: list):
         if self.enabled:
             self.log_entry["filtered_symbols"] = symbols
-    
+
     def log_call_options(self, call_options: list[dict]):
         if self.enabled:
             self.log_entry["call_options"] = call_options
@@ -87,7 +86,7 @@ class StrategyLogger:
 
         # Append the new log entry
         data.append(self.log_entry)
-        
+
         # Write the updated list back
         with open(self.log_file, "w") as f:
             json.dump(data, f, indent=2)

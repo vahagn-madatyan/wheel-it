@@ -1,7 +1,6 @@
 """Tests for screener.market_data -- Alpaca bar fetching and indicator computation."""
 
-import logging as stdlib_logging
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock
 
 import pandas as pd
 import pytest
@@ -162,6 +161,7 @@ class TestFetchDailyBars:
         result = fetch_daily_bars(client, symbols, batch_size=10)
 
         # 25 symbols / 10 per batch = 3 calls
+        assert result is not None
         assert client.get_stock_bars.call_count == 3
 
     def test_split_adjustment_used(self):

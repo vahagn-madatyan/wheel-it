@@ -9,7 +9,6 @@ the ``sub`` claim (user_id UUID string).
 import logging
 import os
 import time
-from typing import Optional
 
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer

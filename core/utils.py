@@ -10,7 +10,7 @@ def parse_option_symbol(symbol):
         'AAPL250516P00207500' -> ('AAPL', 'P', 207.5)
     """
     match = re.match(r'^([A-Za-z]+)(\d{6})([PC])(\d{8})$', symbol)
-    
+
     if match:
         underlying = match.group(1)
         option_type = match.group(3)

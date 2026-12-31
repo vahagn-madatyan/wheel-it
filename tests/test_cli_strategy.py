@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from screener.config_loader import ScreenerConfig
 from scripts.run_strategy import app
+from tests.conftest import strip_ansi
 
 runner = CliRunner()
 
@@ -22,25 +23,27 @@ def _raise_validation_error(*a, **kw):
 def test_strategy_help():
     """--help exits 0 and shows all flags."""
     result = runner.invoke(app, ["--help"])
+    output = strip_ansi(result.output)
     assert result.exit_code == 0
-    assert "--fresh-start" in result.output
-    assert "--strat-log" in result.output
-    assert "--log-level" in result.output
-    assert "--log-to-file" in result.output
-    assert "--screen" in result.output
-    assert "--max-risk" in result.output
+    assert "--fresh-start" in output
+    assert "--strat-log" in output
+    assert "--log-level" in output
+    assert "--log-to-file" in output
+    assert "--screen" in output
+    assert "--max-risk" in output
 
 
 def test_existing_flags_preserved():
     """Help output shows all original flags from argparse-era CLI."""
     result = runner.invoke(app, ["--help"])
+    output = strip_ansi(result.output)
     assert result.exit_code == 0
     # All original flag names must be present
-    assert "--fresh-start" in result.output
-    assert "--strat-log" in result.output
-    assert "--log-level" in result.output
-    assert "--log-to-file" in result.output
-    assert "--screen" in result.output
+    assert "--fresh-start" in output
+    assert "--strat-log" in output
+    assert "--log-level" in output
+    assert "--log-to-file" in output
+    assert "--screen" in output
 
 
 @patch("scripts.run_strategy.load_config")
@@ -178,7 +181,7 @@ def test_strategy_sells_put_recommendations(
     mock_screen_puts,
     mock_load_config,
 ):
-    """Strategy iterates put recommendations and calls market_sell for each."""
+    """Strategy queues put recommendations for approval and never calls the broker."""
     from screener.put_screener import PutRecommendation
 
     mock_load_config.return_value = ScreenerConfig()
@@ -205,7 +208,8 @@ def test_strategy_sells_put_recommendations(
 
     result = runner.invoke(app, [])
     assert result.exit_code == 0
-    mock_broker.market_sell.assert_called_once_with("AAPL250418P00170000")
+    mock_broker.market_sell.assert_not_called()
+    mock_broker.trade_client.submit_order.assert_not_called()
 
 
 @patch("scripts.run_strategy.load_config")
@@ -236,11 +240,12 @@ def test_empty_recommendations_no_crash(
     result = runner.invoke(app, [])
     assert result.exit_code == 0
     mock_broker.market_sell.assert_not_called()
+    mock_broker.trade_client.submit_order.assert_not_called()
 
 
 @patch("scripts.run_strategy.load_config")
 @patch("scripts.run_strategy.screen_puts", return_value=[])
-@patch("scripts.run_strategy.calculate_risk", return_value=10_000)
+@patch("scripts.run_strategy.calculate_risk", return_value=0)
 @patch("scripts.run_strategy.update_state", return_value={})
 @patch("scripts.run_strategy.StrategyLogger")
 @patch("scripts.run_strategy.setup_logger")
@@ -255,7 +260,7 @@ def test_max_risk_cli_flag(
     mock_screen_puts,
     mock_load_config,
 ):
-    """--max-risk CLI flag sets buying power to (max_risk - current_risk)."""
+    """--max-risk is accepted, but trading buying power is capped at the $10K risk budget."""
     mock_load_config.return_value = ScreenerConfig()
     mock_broker = MagicMock()
     mock_broker.get_positions.return_value = []
@@ -265,9 +270,9 @@ def test_max_risk_cli_flag(
 
     result = runner.invoke(app, ["--max-risk", "50000"])
     assert result.exit_code == 0
-    # buying_power = 50000 - 10000 = 40000 (third positional arg to screen_puts)
+    # Phase 0 caps the trading budget at $10K even if --max-risk is higher.
     call_args = mock_screen_puts.call_args
-    assert call_args[0][3] == 40_000
+    assert call_args[0][3] == 10_000
 
 
 @patch("scripts.run_strategy.load_config")
@@ -283,17 +288,19 @@ def test_max_risk_cli_flag_with_fresh_start(
     mock_screen_puts,
     mock_load_config,
 ):
-    """--max-risk with --fresh-start uses full max_risk as buying power."""
+    """--fresh-start queues liquidation approvals and does not sell new puts."""
     mock_load_config.return_value = ScreenerConfig()
     mock_broker = MagicMock()
+    mock_broker.get_positions.return_value = []
     mock_broker_cls.return_value = mock_broker
     mock_strat_logger_cls.return_value = MagicMock()
     mock_setup_logger.return_value = MagicMock()
 
     result = runner.invoke(app, ["--fresh-start", "--max-risk", "60000"])
     assert result.exit_code == 0
-    call_args = mock_screen_puts.call_args
-    assert call_args[0][3] == 60_000
+    mock_screen_puts.assert_not_called()
+    mock_broker.liquidate_all_positions.assert_not_called()
+    mock_broker.trade_client.close_position.assert_not_called()
 
 
 def test_no_core_execution_imports():

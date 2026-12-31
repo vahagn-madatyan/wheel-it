@@ -13,7 +13,7 @@ def calculate_risk(positions):
 
     return risk
 
-def update_state(all_positions):    
+def update_state(all_positions):
     """
     Given the current positions, return a state dictionary describing where in the wheel each symbol is.
     """
@@ -55,5 +55,5 @@ def update_state(all_positions):
     for underlying, st in state.items():
         if st["type"] not in {"short_put", "long_shares", "short_call"}:
             raise ValueError(f"Invalid final state for {underlying}: {st}")
-        
+
     return state

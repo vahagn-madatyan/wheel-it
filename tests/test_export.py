@@ -6,6 +6,8 @@ from io import StringIO
 import pytest
 from rich.console import Console
 
+from screener.export import export_symbols, get_protected_symbols
+
 
 # ── cli_common tests ──────────────────────────────────────────────────────────
 
@@ -22,7 +24,6 @@ def test_cli_common_returns_credentials_when_set(monkeypatch):
     monkeypatch.setattr(creds_mod, "ALPACA_SECRET_KEY", "test-secret")
     monkeypatch.setattr(creds_mod, "IS_PAPER", True)
 
-    from core.cli_common import require_alpaca_credentials
 
     # Re-import to pick up patched values
     import core.cli_common as cli_mod
@@ -90,8 +91,6 @@ def test_cli_common_create_broker_client(monkeypatch):
 
 
 # ── export tests ──────────────────────────────────────────────────────────────
-
-from screener.export import get_protected_symbols, export_symbols
 
 
 def test_get_protected_symbols():

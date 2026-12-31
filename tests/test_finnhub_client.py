@@ -1,9 +1,6 @@
 """Tests for screener.finnhub_client — rate limiting, retry, metric fallback chains."""
 
-import logging as stdlib_logging
-import time
-from types import SimpleNamespace
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 

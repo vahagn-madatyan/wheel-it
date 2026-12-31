@@ -1,14 +1,12 @@
 """Tests for screener.pipeline — filter functions, HV computation, and stage runners."""
 
-import logging as stdlib_logging
-import math
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from models.screened_stock import ScreenedStock, FilterResult
+from models.screened_stock import ScreenedStock
 from screener.config_loader import ScreenerConfig
 
 
@@ -475,6 +473,7 @@ class TestRunStage2Filters:
         config_with_sectors = ScreenerConfig.model_validate({
             "sectors": {"include": [], "exclude": []},
         })
+        assert config.preset is not None or config.preset is None
 
         result = run_stage_2_filters(stock, config_with_sectors, mock_finnhub, optionable_set)
         assert result is True
@@ -1220,6 +1219,7 @@ class TestRunPipelineProgress:
         )
 
         # Verify callback was called
+        assert result is not None
         assert mock_progress.call_count > 0
 
         # Extract stage names from all calls

@@ -14,7 +14,7 @@ Covers:
 
 from datetime import date, timedelta
 from io import StringIO
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -774,7 +774,8 @@ class TestStrategyIntegration:
                         from typer.testing import CliRunner
 
                         runner = CliRunner()
-                        result = runner.invoke(app)
+                        invoke_result = runner.invoke(app)
+                        assert invoke_result.exit_code == 0
 
         # Verify screen_calls was called with AAPL and cost basis
         mock_screen.assert_called_once()
@@ -782,8 +783,9 @@ class TestStrategyIntegration:
         assert sc_args[0][2] == "AAPL"
         assert sc_args[0][3] == 175.0
 
-        # Verify market_sell was called with the best recommendation
-        mock_client.market_sell.assert_called_with("AAPL260401C00180000")
+        # Paper beta queues the call for approval; the broker is not touched.
+        mock_client.market_sell.assert_not_called()
+        mock_client.trade_client.submit_order.assert_not_called()
 
     @patch("scripts.run_strategy.screen_calls")
     @patch("scripts.run_strategy.load_config")
@@ -822,7 +824,8 @@ class TestStrategyIntegration:
                         from typer.testing import CliRunner
 
                         runner = CliRunner()
-                        result = runner.invoke(app)
+                        invoke_result = runner.invoke(app)
+                        assert invoke_result.exit_code == 0
 
         # No sell order placed
         mock_client.market_sell.assert_not_called()
@@ -863,7 +866,8 @@ class TestStrategyIntegration:
                         from typer.testing import CliRunner
 
                         runner = CliRunner()
-                        result = runner.invoke(app)
+                        invoke_result = runner.invoke(app)
+                        assert invoke_result.exit_code == 0
 
         # screen_calls should NOT be called for insufficient shares
         mock_screen.assert_not_called()

@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  python:
+    name: lint, typecheck, unit tests, build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: |
+          uv venv .venv
+          . .venv/bin/activate
+          uv pip install -e .
+          uv pip install pytest pytest-asyncio httpx ruff mypy build cryptography fastapi 'uvicorn[standard]' 'python-jose[cryptography]' asyncpg redis gunicorn
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+      - name: Preflight
+        env:
+          TERM: xterm-256color
+          COLUMNS: "200"
+        run: make preflight
+
+  secret-scan:
+    name: secret scanning
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Secret scan
+        run: python scripts/secret_scan.py
+      - name: Gitleaks
+        run: |
+          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz gitleaks
+          ./gitleaks detect --no-git --source . --redact --verbose
+
+  # Future jobs — enable when the hosted API/web CI images are ready.
+  # The API tests already run inside the python job via make preflight.
+  # api:
+  #   name: API
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - run: echo "API lint/typecheck/tests"
+  # web:
+  #   name: Web
+  #   runs-on: ubuntu-latest
+  #   steps:
+  #     - run: echo "Next.js lint/typecheck/build"

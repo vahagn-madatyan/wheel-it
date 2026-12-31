@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging as stdlib_logging
 from contextlib import contextmanager
-from typing import Callable, Optional
+from typing import Callable
 
 from rich.box import ROUNDED, SIMPLE_HEAVY
 from rich.console import Console
@@ -19,7 +19,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
-from models.screened_stock import FilterResult, ScreenedStock
+from models.screened_stock import ScreenedStock
 
 _default_console = Console()
 logger = stdlib_logging.getLogger(__name__)

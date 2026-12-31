@@ -2,7 +2,7 @@
 
 import time
 
-from apps.api.services.task_store import TaskEntry, TaskStatus, TaskStore
+from apps.api.services.task_store import TaskStatus, TaskStore
 
 
 def test_submit_returns_run_id():
