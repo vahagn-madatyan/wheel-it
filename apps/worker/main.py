@@ -1,7 +1,11 @@
 """Submit human-approved paper orders through the order gateway.
 
-The worker never talks to a live brokerage endpoint. It polls the ledger for
-approved rows and submits them with the same gateway the API uses.
+The worker never talks to a live brokerage endpoint. Approved rows are
+submitted only through ``OrderGateway.submit_approved_order``, which
+re-checks kill switches, approval status and expiry, risk, paper mode,
+and live opt-in, and marks the ledger row ``submitting`` before the
+broker call. On startup, ``reconcile_submitting_orders`` looks up
+in-flight rows by client_order_id and never resubmits them.
 """
 
 from __future__ import annotations
@@ -14,7 +18,15 @@ from datetime import datetime, timezone
 
 import asyncpg
 
-from apps.api.services.trading import intent_from_payload, load_gateway, persist_gateway
+from apps.api.services.key_retrieval import retrieve_alpaca_keys
+from apps.api.services.trading import (
+    MissingRiskInput,
+    broker_context,
+    contracts_on_symbol,
+    intent_from_payload,
+    load_gateway,
+    persist_gateway,
+)
 from core.broker.endpoints import assert_not_live_url
 from core.order_gateway import OrderGatewayError
 from core.secrets import install_redacting_filter
@@ -23,12 +35,47 @@ logger = logging.getLogger("wheel_it.worker")
 install_redacting_filter(logging.getLogger())
 
 
+def _payload(raw):
+    if isinstance(raw, str):
+        return json.loads(raw)
+    return raw
+
+
+async def reconcile_on_startup(pool: asyncpg.Pool) -> int:
+    reconciled = 0
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT DISTINCT user_id
+            FROM order_ledger
+            WHERE status = 'submitting'
+            """
+        )
+        for row in rows:
+            user_id = str(row["user_id"])
+            api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, conn)
+            if not is_paper:
+                logger.warning("refusing live reconcile for user")
+                continue
+            gateway = await load_gateway(conn, user_id, api_key, secret_key)
+            results = gateway.reconcile_submitting_orders(
+                user_id=user_id, now=datetime.now(timezone.utc)
+            )
+            await persist_gateway(conn, user_id, gateway)
+            reconciled += len(results)
+            logger.info(
+                "reconciled submitting orders",
+                extra={"user_id": user_id, "count": len(results)},
+            )
+    return reconciled
+
+
 async def submit_approved(pool: asyncpg.Pool) -> int:
     submitted = 0
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT user_id, client_order_id, intent_payload
+            SELECT user_id, client_order_id, approval_id, intent_payload
             FROM order_ledger
             WHERE status = 'approved'
             ORDER BY created_at
@@ -36,32 +83,33 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
         )
         for row in rows:
             user_id = str(row["user_id"])
-            payload = row["intent_payload"]
-            if isinstance(payload, str):
-                payload = json.loads(payload)
+            payload = _payload(row["intent_payload"])
             if not payload:
                 logger.warning("approved order missing intent payload")
                 continue
             intent = intent_from_payload(payload)
-            from apps.api.services.key_retrieval import retrieve_alpaca_keys
-
-            api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, conn)
-            if not is_paper:
-                logger.warning("refusing live order for user")
-                continue
-            gateway = await load_gateway(conn, user_id, api_key, secret_key)
-            approval_id = None
-            entry = gateway.ledger.get(user_id, intent.idempotency_key)
-            if entry is not None:
-                approval_id = entry.approval_id
+            approval_id = str(row["approval_id"]) if row["approval_id"] else None
             if not approval_id:
+                logger.warning("approved order missing approval id")
                 continue
             try:
-                # Approval is already granted; submit through the gateway.
-                result = gateway._submit(
-                    intent,
-                    entry,
-                    datetime.now(timezone.utc),
+                api_key, secret_key, positions, context, _account_id, _option, _stock = (
+                    await broker_context(conn, user_id)
+                )
+            except (MissingRiskInput, Exception) as exc:
+                logger.warning("worker refused submit: %s", exc)
+                continue
+            context.contracts_on_symbol = contracts_on_symbol(
+                positions, intent.underlying
+            )
+            gateway = await load_gateway(conn, user_id, api_key, secret_key)
+            try:
+                result = gateway.submit_approved_order(
+                    user_id=user_id,
+                    approval_id=approval_id,
+                    intent=intent,
+                    context=context,
+                    now=datetime.now(timezone.utc),
                 )
             except OrderGatewayError as exc:
                 logger.warning("worker submit refused: %s", exc)
@@ -73,6 +121,8 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                     "submitted approved order",
                     extra={"user_id": user_id, "client_order_id": intent.idempotency_key},
                 )
+            elif result.status == "rejected":
+                logger.warning("approved order rejected at submit: %s", result.reasons)
     return submitted
 
 
@@ -85,6 +135,7 @@ async def run_forever() -> None:
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4)
     logger.info("worker started in paper mode")
     try:
+        await reconcile_on_startup(pool)
         while True:
             try:
                 await submit_approved(pool)

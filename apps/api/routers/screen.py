@@ -204,7 +204,7 @@ async def get_run_status(
     store = _get_task_store(request)
     entry = store.get(run_id)
 
-    if entry is None or (entry.user_id and entry.user_id != user_id):
+    if entry is None or entry.user_id != user_id:
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
     # Build typed result list based on run_type

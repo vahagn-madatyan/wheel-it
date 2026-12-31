@@ -141,7 +141,7 @@ def _position_payload(pos: dict[str, Any]) -> dict[str, Any]:
         "exchange": "NASDAQ",
         "asset_class": pos["asset_class"],
         "avg_entry_price": str(pos["avg_entry_price"]),
-        "qty": str(int(pos["qty"])),
+        "qty": f"{float(pos['qty']):.1f}",
         "side": pos["side"],
         "cost_basis": str(pos["cost_basis"]),
         "market_value": str(pos["market_value"]),
@@ -167,6 +167,8 @@ async def get_account(
         "buying_power": str(state.cash),
         "cash": str(state.cash),
         "portfolio_value": str(state.cash),
+        "equity": str(state.cash),
+        "last_equity": str(state.cash),
         "currency": "USD",
     }
 

@@ -60,9 +60,18 @@ def test_no_env_or_config_can_force_market_open(monkeypatch):
     assert expires == after_close
 
 
+def test_worker_uses_public_submit_and_reconcile():
+    source = (ROOT / "apps" / "worker" / "main.py").read_text(encoding="utf-8")
+    assert "submit_approved_order" in source
+    assert "reconcile_submitting_orders" in source
+    assert "gateway.submit_approved(" not in source
+
+
 def test_product_code_has_no_default_earnings_date():
     trading = (ROOT / "apps" / "api" / "services" / "trading.py").read_text(encoding="utf-8")
     router = (ROOT / "apps" / "api" / "routers" / "trading.py").read_text(encoding="utf-8")
     assert "default_earnings_date" not in trading
     assert "WHEELIT_DEFAULT_EARNINGS_DATE" not in trading
     assert "default_earnings_date" not in router
+    assert "today() + timedelta(days=60)" not in trading
+    assert "today() + timedelta(days=60)" not in router

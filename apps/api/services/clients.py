@@ -9,6 +9,7 @@ from alpaca.data.historical.option import OptionHistoricalDataClient
 from alpaca.data.historical.stock import StockHistoricalDataClient
 from alpaca.trading.client import TradingClient
 
+from config.credentials import LIVE_TRADING_OPT_IN
 from core.broker.endpoints import (
     LiveEndpointRefused,
     data_base_url,
@@ -35,7 +36,7 @@ def create_alpaca_clients(
     Returns:
         Tuple of (TradingClient, OptionHistoricalDataClient, StockHistoricalDataClient).
     """
-    if not is_paper and not live_opt_in:
+    if not is_paper and not (live_opt_in or LIVE_TRADING_OPT_IN):
         raise LiveEndpointRefused(
             "live Alpaca trading requires an explicit per-account opt-in"
         )

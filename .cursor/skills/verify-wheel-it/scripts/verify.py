@@ -343,6 +343,21 @@ def assert_isolation(token_a: str, token_b: str, page_a, page_b) -> None:
     if USER_A["secret"] in keys_a.text or USER_B["secret"] in keys_a.text:
         raise Fail("key status leaked a credential")
 
+    screen_a = api_post(
+        token_a,
+        "/api/screen/puts",
+        {"symbols": [USER_A["symbol"]], "buying_power": 50000, "preset": "moderate"},
+    )
+    if screen_a.status_code != 202:
+        raise Fail(f"user A screen submit failed ({screen_a.status_code})")
+    run_id = screen_a.json().get("run_id")
+    stolen_run = api_get(token_b, f"/api/screen/runs/{run_id}")
+    if stolen_run.status_code != 404:
+        raise Fail(f"user B polled user A's screen run ({stolen_run.status_code})")
+    own_run = api_get(token_a, f"/api/screen/runs/{run_id}")
+    if own_run.status_code != 200:
+        raise Fail("user A could not poll their own screen run")
+
     page_a.goto(f"{WEB}/dashboard")
     page_a.wait_for_selector("text=Account Summary", timeout=20000)
     page_b.goto(f"{WEB}/dashboard")

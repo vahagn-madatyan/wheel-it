@@ -28,7 +28,7 @@ class TaskEntry:
     run_id: str
     status: TaskStatus
     run_type: str  # "put_screen" or "call_screen"
-    user_id: Optional[str] = None
+    user_id: str
     results: Optional[Any] = None
     error: Optional[str] = None
     created_at: float = field(default_factory=time.time)
@@ -43,16 +43,18 @@ class TaskStore:
     def __init__(self) -> None:
         self._tasks: dict[str, TaskEntry] = {}
 
-    def submit(self, run_type: str, user_id: Optional[str] = None) -> str:
+    def submit(self, run_type: str, user_id: str) -> str:
         """Create a new task entry in PENDING state.
 
         Args:
             run_type: Descriptor like "put_screen" or "call_screen".
-            user_id: Owner of the run. Polling is scoped to this user.
+            user_id: Owner of the run. Required; polling is scoped to this user.
 
         Returns:
             The generated run_id (UUID4 hex).
         """
+        if not user_id:
+            raise ValueError("user_id is required")
         run_id = uuid.uuid4().hex
         self._tasks[run_id] = TaskEntry(
             run_id=run_id,
