@@ -44,12 +44,20 @@ def test_secrets_never_appear_in_log_output():
     logger.setLevel(logging.INFO)
     handler = logging.StreamHandler(stream)
     logger.addHandler(handler)
-    secret = "alpaca-secret-key-VALUE-999"
-    install_redacting_filter(logger, extra_secrets=[secret])
-    safe_message = redact_text(f"connecting with {secret}", extra_secrets=[secret])
-    logger.info("%s", safe_message)
+    fixture_value = "alpaca-secret-key-VALUE-999"
+    install_redacting_filter(logger, extra_secrets=[fixture_value])
+    record = logging.LogRecord(
+        name=logger.name,
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="connecting with %s",
+        args=(fixture_value,),
+        exc_info=None,
+    )
+    logger.handle(record)
     output = stream.getvalue()
-    assert secret not in output
+    assert fixture_value not in output
     assert "REDACTED" in output
 
 
