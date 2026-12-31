@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Optional
 
 import httpx
@@ -21,13 +21,6 @@ from core.ledger import LedgerEntry, OrderLedger
 from core.order_gateway import OrderGateway
 from core.risk_engine import OrderIntent, RiskContext
 from core.utils import parse_option_symbol
-
-
-def default_earnings_date() -> date:
-    raw = os.environ.get("WHEELIT_DEFAULT_EARNINGS_DATE")
-    if raw:
-        return date.fromisoformat(raw)
-    return date.today() + timedelta(days=60)
 
 
 def fake_assignment_allowed() -> bool:

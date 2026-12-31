@@ -1,20 +1,33 @@
-"""US equity/options session helpers used by approval expiry."""
+"""US equity/options session helpers used by approval expiry.
+
+These wrappers always consult the active calendar. Production wiring
+installs ``RealMarketCalendar`` and never reads an override from the
+environment.
+"""
 
 from __future__ import annotations
 
-import os
-from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta
 
-NY_TZ = ZoneInfo("America/New_York")
-MARKET_OPEN = time(9, 30)
-MARKET_CLOSE = time(16, 0)
+from core.market_calendar import (
+    MARKET_CLOSE,
+    MARKET_OPEN,
+    NY_TZ,
+    approval_expires_at,
+    get_market_calendar,
+    to_ny,
+)
 
-
-def to_ny(moment: datetime) -> datetime:
-    if moment.tzinfo is None:
-        return moment.replace(tzinfo=NY_TZ)
-    return moment.astimezone(NY_TZ)
+__all__ = [
+    "MARKET_CLOSE",
+    "MARKET_OPEN",
+    "NY_TZ",
+    "approval_expires_at",
+    "is_market_open",
+    "is_weekend",
+    "session_close_on",
+    "to_ny",
+]
 
 
 def is_weekend(moment: datetime) -> bool:
@@ -22,40 +35,12 @@ def is_weekend(moment: datetime) -> bool:
 
 
 def session_close_on(moment: datetime) -> datetime:
-    ny = to_ny(moment)
-    return datetime.combine(ny.date(), MARKET_CLOSE, tzinfo=NY_TZ)
-
-
-def force_market_open() -> bool:
-    """Local verification may freeze the session open so approvals stay usable."""
-    return os.getenv("WHEELIT_FORCE_MARKET_OPEN", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    return get_market_calendar().session_close_on(moment)
 
 
 def is_market_open(moment: datetime) -> bool:
-    if force_market_open():
-        return True
-    ny = to_ny(moment)
-    if is_weekend(ny):
-        return False
-    current = ny.time()
-    return MARKET_OPEN <= current < MARKET_CLOSE
+    return get_market_calendar().is_market_open(moment)
 
 
-def approval_expires_at(created_at: datetime, ttl: timedelta) -> datetime:
-    """Expire at created_at + ttl or at market close, whichever comes first.
-
-    If the market is already closed, the approval is expired immediately.
-    """
-    created_ny = to_ny(created_at)
-    ttl_expiry = created_ny + ttl
-    if force_market_open():
-        return ttl_expiry
-    close = session_close_on(created_ny)
-    if not is_market_open(created_ny):
-        return created_ny
-    return min(ttl_expiry, close)
+def expires_at(created_at: datetime, ttl: timedelta) -> datetime:
+    return approval_expires_at(created_at, ttl)

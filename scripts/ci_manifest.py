@@ -66,6 +66,7 @@ CI_STEPS: tuple[CheckStep, ...] = (
             "core/llm.py",
             "core/cli_gateway.py",
             "core/market_hours.py",
+            "core/market_calendar.py",
             "core/broker",
             "config/risk.py",
             "config/features.py",

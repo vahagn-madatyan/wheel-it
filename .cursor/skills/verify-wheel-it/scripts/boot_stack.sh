@@ -20,7 +20,6 @@ export NEXT_PUBLIC_SUPABASE_URL="${NEXT_PUBLIC_SUPABASE_URL:-http://127.0.0.1:54
 export NEXT_PUBLIC_SUPABASE_ANON_KEY="${NEXT_PUBLIC_SUPABASE_ANON_KEY:-local-anon-key}"
 export API_URL="${API_URL:-http://127.0.0.1:8000}"
 export CORS_ORIGINS="${CORS_ORIGINS:-http://127.0.0.1:3000,http://localhost:3000}"
-export WHEELIT_FORCE_MARKET_OPEN=1
 export PYTHONPATH="$ROOT"
 
 refuse_live() {
@@ -73,7 +72,8 @@ start auth python -m uvicorn apps.local.auth_server:app --host 127.0.0.1 --port 
 if [[ "${VERIFY_REAL_PAPER:-}" != "1" ]]; then
   start fake python -m uvicorn apps.local.alpaca_paper_fake:app --host 127.0.0.1 --port 8100
 fi
-start api python -m uvicorn apps.api.main:app --host 127.0.0.1 --port 8000
+# Verification harness installs test-only calendar and earnings fakes.
+start api python -m uvicorn apps.local.verify_api:app --host 127.0.0.1 --port 8000
 start worker python -m apps.worker.main
 
 cat > apps/web/.env.local <<EOF

@@ -18,7 +18,7 @@ That mode runs only when `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` are set, and i
 
 ## What it checks
 
-Boots local auth, Postgres, the paper fake, FastAPI, the worker, and Next.js. Two users sign up in Playwright and each:
+Boots local auth, Postgres, the paper fake, FastAPI, the worker, and Next.js. The verification harness starts `apps.local.verify_api`, which installs a test-only always-open market calendar and a fake earnings provider. Production still uses the real calendar and fail-closed earnings. Two users sign up in Playwright and each:
 
 1. Connect a paper broker account
 2. Run the put screener

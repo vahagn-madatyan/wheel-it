@@ -12,10 +12,10 @@ from pydantic import BaseModel, Field
 from apps.api.services.auth import get_current_user
 from apps.api.services.database import get_db
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
+from apps.api.services.earnings import lookup_earnings_date
 from apps.api.services.trading import (
     broker_context,
     contracts_on_symbol,
-    default_earnings_date,
     fake_assignment_allowed,
     load_gateway,
     persist_gateway,
@@ -107,7 +107,7 @@ async def request_order(
         strike=body.strike,
         delta=body.delta,
         quote_timestamp=now,
-        earnings_date=default_earnings_date(),
+        earnings_date=await lookup_earnings_date(user_id, body.underlying, db),
         paper=True,
         live_opt_in=False,
     )

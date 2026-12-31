@@ -18,7 +18,7 @@ lint:
 	$(PYTHON) -m ruff check core config models screener scripts wheel_logging apps/api apps/worker apps/local tests
 
 typecheck:
-	$(PYTHON) -m mypy core/order_gateway.py core/risk_engine.py core/approval.py core/ledger.py core/kill_switch.py core/tenant.py core/secrets.py core/llm.py core/cli_gateway.py core/market_hours.py core/broker config/risk.py config/features.py config/llm.py wheel_logging
+	$(PYTHON) -m mypy core/order_gateway.py core/risk_engine.py core/approval.py core/ledger.py core/kill_switch.py core/tenant.py core/secrets.py core/llm.py core/cli_gateway.py core/market_hours.py core/market_calendar.py core/broker config/risk.py config/features.py config/llm.py wheel_logging
 
 test:
 	TERM=xterm-256color COLUMNS=200 $(PYTHON) -m pytest tests/ apps/api/tests/ -q
