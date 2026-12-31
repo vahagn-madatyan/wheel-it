@@ -41,6 +41,8 @@ target/
 vendor/
 *.log
 coverage/
+artifacts/
+apps/web/.env.local
 .cache/
 tmp/
 

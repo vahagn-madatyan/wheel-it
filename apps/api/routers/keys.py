@@ -24,6 +24,7 @@ from apps.api.schemas import (
 from apps.api.services.auth import get_current_user
 from apps.api.services.database import get_db
 from apps.api.services.encryption import decrypt_value, encrypt_value
+from apps.api.services.profiles import ensure_profile
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,14 @@ async def store_key(
                 f"Allowed: {sorted(allowed)}"
             ),
         )
+
+    if provider == "alpaca" and request.is_paper is False:
+        raise HTTPException(
+            status_code=403,
+            detail="live trading requires explicit per-account opt-in",
+        )
+
+    await ensure_profile(db, user_id)
 
     encrypted_value, encrypted_dek, nonce, dek_nonce = encrypt_value(
         request.key_value
@@ -216,11 +225,25 @@ async def verify_keys(
                     valid=False,
                     error="Alpaca requires both api_key and secret_key",
                 )
-            from alpaca.trading.client import TradingClient
-
-            client = TradingClient(
-                api_key=api_key, secret_key=secret_key, paper=is_paper
+            from apps.api.services.clients import (
+                LiveEndpointRefused,
+                create_alpaca_clients,
             )
+
+            if not is_paper:
+                return KeyVerifyResponse(
+                    provider=provider,
+                    valid=False,
+                    error="live trading requires explicit per-account opt-in",
+                )
+            try:
+                client, _, _ = create_alpaca_clients(
+                    api_key=api_key, secret_key=secret_key, is_paper=True
+                )
+            except LiveEndpointRefused as exc:
+                return KeyVerifyResponse(
+                    provider=provider, valid=False, error=str(exc)
+                )
             await asyncio.to_thread(client.get_account)
 
         elif provider == "finnhub":

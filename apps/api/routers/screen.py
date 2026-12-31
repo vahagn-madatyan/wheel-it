@@ -19,7 +19,7 @@ from apps.api.schemas import (
     CallResultSchema,
 )
 from apps.api.services.auth import get_current_user
-from apps.api.services.clients import create_alpaca_clients
+from apps.api.services.clients import LiveEndpointRefused, create_alpaca_clients
 from apps.api.services.database import get_db
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
 from apps.api.services.rate_limiter import RateLimiter, get_rate_limiter
@@ -73,13 +73,16 @@ async def submit_put_screen(
     api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
 
     # Create per-request Alpaca clients
-    trade_client, option_client, stock_client = create_alpaca_clients(
-        api_key=api_key,
-        secret_key=secret_key,
-        is_paper=is_paper,
-    )
+    try:
+        trade_client, option_client, stock_client = create_alpaca_clients(
+            api_key=api_key,
+            secret_key=secret_key,
+            is_paper=is_paper,
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    run_id = store.submit("put_screen")
+    run_id = store.submit("put_screen", user_id=user_id)
 
     # Launch background screening coroutine
     asyncio.ensure_future(
@@ -143,13 +146,16 @@ async def submit_call_screen(
 
     api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
 
-    trade_client, option_client, _ = create_alpaca_clients(
-        api_key=api_key,
-        secret_key=secret_key,
-        is_paper=is_paper,
-    )
+    try:
+        trade_client, option_client, _ = create_alpaca_clients(
+            api_key=api_key,
+            secret_key=secret_key,
+            is_paper=is_paper,
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
-    run_id = store.submit("call_screen")
+    run_id = store.submit("call_screen", user_id=user_id)
 
     asyncio.ensure_future(
         _run_call_screen(
@@ -198,7 +204,7 @@ async def get_run_status(
     store = _get_task_store(request)
     entry = store.get(run_id)
 
-    if entry is None:
+    if entry is None or (entry.user_id and entry.user_id != user_id):
         raise HTTPException(status_code=404, detail=f"Run {run_id} not found")
 
     # Build typed result list based on run_type

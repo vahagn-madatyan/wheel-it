@@ -47,9 +47,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Secret scan
-        run: python scripts/secret_scan.py
-      - name: Gitleaks
-        run: bash scripts/run_gitleaks.sh
+        run: make secret-scan
 
   # Future jobs — enable when the hosted API/web CI images are ready.
   # The API tests already run inside the python job via make preflight.

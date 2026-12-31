@@ -1,6 +1,8 @@
 """Tests for create_alpaca_clients factory function."""
 
-from apps.api.services.clients import create_alpaca_clients
+import pytest
+
+from apps.api.services.clients import LiveEndpointRefused, create_alpaca_clients
 from alpaca.trading.client import TradingClient
 from alpaca.data.historical.option import OptionHistoricalDataClient
 from alpaca.data.historical.stock import StockHistoricalDataClient
@@ -18,13 +20,18 @@ def test_create_alpaca_clients_returns_tuple():
     assert isinstance(stock, StockHistoricalDataClient)
 
 
-def test_create_alpaca_clients_paper_vs_live():
-    """Paper flag is passed through to TradingClient."""
+def test_create_alpaca_clients_refuses_live_without_opt_in():
+    """Live clients cannot be constructed without explicit opt-in."""
     trade_paper, _, _ = create_alpaca_clients("k", "s", is_paper=True)
-    trade_live, _, _ = create_alpaca_clients("k", "s", is_paper=False)
-    # TradingClient stores the paper flag internally
-    assert trade_paper._use_raw_data is not None  # client was constructed
-    assert trade_live._use_raw_data is not None
+    assert trade_paper._use_raw_data is not None
+    with pytest.raises(LiveEndpointRefused, match="opt-in"):
+        create_alpaca_clients("k", "s", is_paper=False)
+
+
+def test_create_alpaca_clients_refuses_live_url(monkeypatch):
+    monkeypatch.setenv("ALPACA_TRADING_BASE_URL", "https://api.alpaca.markets")
+    with pytest.raises(LiveEndpointRefused, match="live Alpaca endpoint"):
+        create_alpaca_clients("k", "s", is_paper=True)
 
 
 def test_create_alpaca_clients_no_env_vars(monkeypatch):

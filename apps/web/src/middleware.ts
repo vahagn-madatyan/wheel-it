@@ -42,7 +42,7 @@ export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
   // Protected routes: redirect unauthenticated users to /login
-  const protectedPrefixes = ["/dashboard", "/screener", "/settings"];
+  const protectedPrefixes = ["/dashboard", "/screener", "/settings", "/approvals", "/wheel"];
   const isProtected = protectedPrefixes.some((prefix) =>
     pathname.startsWith(prefix)
   );

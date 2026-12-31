@@ -5,11 +5,11 @@ def calculate_risk(positions):
     risk = 0
     for p in positions:
         if p.asset_class == AssetClass.US_EQUITY:
-            risk += float(p.avg_entry_price) * abs(int(p.qty))
+            risk += float(p.avg_entry_price) * abs(int(float(p.qty)))
         elif p.asset_class == AssetClass.US_OPTION:
             _, option_type, strike_price = parse_option_symbol(p.symbol)
             if option_type == 'P':
-                risk += 100 * strike_price * abs(int(p.qty))
+                risk += 100 * strike_price * abs(int(float(p.qty)))
 
     return risk
 
@@ -22,7 +22,7 @@ def update_state(all_positions):
 
     for p in all_positions:
         if p.asset_class == AssetClass.US_EQUITY:
-            if int(p.qty) <= 0:
+            if int(float(p.qty)) <= 0:
                 raise ValueError(f"Only long stock positions allowed! Got {p.symbol} with qty {p.qty}")
 
             underlying = p.symbol
@@ -31,10 +31,10 @@ def update_state(all_positions):
                     raise ValueError(f"Unexpected state for {underlying}: {state[underlying]}")
                 state[underlying]["type"] = "short_call"
             else:
-                state[underlying] = {"type": "long_shares", "price": float(p.avg_entry_price), "qty": int(p.qty)}
+                state[underlying] = {"type": "long_shares", "price": float(p.avg_entry_price), "qty": int(float(p.qty))}
 
         elif p.asset_class == AssetClass.US_OPTION:
-            if int(p.qty) >= 0:
+            if int(float(p.qty)) >= 0:
                 raise ValueError(f"Only short option positions allowed! Got {p.symbol} with qty {p.qty}")
 
             underlying, option_type, _ = parse_option_symbol(p.symbol)

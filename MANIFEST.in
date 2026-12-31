@@ -1,0 +1,6 @@
+prune apps/web/node_modules
+prune apps/web/.next
+prune .venv
+prune artifacts
+prune dist
+prune build

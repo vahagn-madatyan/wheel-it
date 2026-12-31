@@ -7,6 +7,8 @@ const navItems = [
   { label: "Dashboard", href: "/dashboard" },
   { label: "Put Screener", href: "/screener/puts" },
   { label: "Call Screener", href: "/screener/calls" },
+  { label: "Approvals", href: "/approvals" },
+  { label: "Wheel", href: "/wheel" },
   { label: "Settings", href: "/settings" },
 ] as const;
 

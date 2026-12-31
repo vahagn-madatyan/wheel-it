@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -25,7 +26,19 @@ def session_close_on(moment: datetime) -> datetime:
     return datetime.combine(ny.date(), MARKET_CLOSE, tzinfo=NY_TZ)
 
 
+def force_market_open() -> bool:
+    """Local verification may freeze the session open so approvals stay usable."""
+    return os.getenv("WHEELIT_FORCE_MARKET_OPEN", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def is_market_open(moment: datetime) -> bool:
+    if force_market_open():
+        return True
     ny = to_ny(moment)
     if is_weekend(ny):
         return False
@@ -39,8 +52,10 @@ def approval_expires_at(created_at: datetime, ttl: timedelta) -> datetime:
     If the market is already closed, the approval is expired immediately.
     """
     created_ny = to_ny(created_at)
-    close = session_close_on(created_ny)
     ttl_expiry = created_ny + ttl
+    if force_market_open():
+        return ttl_expiry
+    close = session_close_on(created_ny)
     if not is_market_open(created_ny):
         return created_ny
     return min(ttl_expiry, close)

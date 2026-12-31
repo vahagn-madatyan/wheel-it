@@ -16,7 +16,7 @@ from apps.api.schemas import (
     WheelStateEntry,
 )
 from apps.api.services.auth import get_current_user
-from apps.api.services.clients import create_alpaca_clients
+from apps.api.services.clients import LiveEndpointRefused, create_alpaca_clients
 from apps.api.services.database import get_db
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
 
@@ -44,11 +44,14 @@ async def get_positions(
     """
     api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
 
-    trade_client, _, _ = create_alpaca_clients(
-        api_key=api_key,
-        secret_key=secret_key,
-        is_paper=is_paper,
-    )
+    try:
+        trade_client, _, _ = create_alpaca_clients(
+            api_key=api_key,
+            secret_key=secret_key,
+            is_paper=is_paper,
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
         positions = await asyncio.to_thread(trade_client.get_all_positions)
@@ -101,11 +104,14 @@ async def get_account(
     """
     api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
 
-    trade_client, _, _ = create_alpaca_clients(
-        api_key=api_key,
-        secret_key=secret_key,
-        is_paper=is_paper,
-    )
+    try:
+        trade_client, _, _ = create_alpaca_clients(
+            api_key=api_key,
+            secret_key=secret_key,
+            is_paper=is_paper,
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     try:
         account = await asyncio.to_thread(trade_client.get_account)

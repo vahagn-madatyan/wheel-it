@@ -254,6 +254,11 @@ export default function SettingsPage() {
               <span className="text-sm text-gray-700">
                 {isPaper ? 'Paper trading' : 'Live trading'}
               </span>
+              {!isPaper && (
+                <span className="text-sm text-red-600">
+                  Live trading requires explicit opt-in and is refused in this beta.
+                </span>
+              )}
             </div>
           }
         />

@@ -15,6 +15,7 @@ from alpaca.trading.enums import OrderSide, TimeInForce
 from alpaca.trading.requests import MarketOrderRequest
 
 from core.broker.base import BrokerOrder, BrokerPosition, SubmitOrderRequest
+from core.broker.endpoints import assert_not_live_url, trading_base_url
 from core.user_agent_mixin import UserAgentMixin
 
 
@@ -50,6 +51,7 @@ class AlpacaBrokerAdapter:
         paper: bool = True,
         live_opt_in: bool = False,
         trade_client: Optional[TradingClient] = None,
+        url_override: Optional[str] = None,
     ) -> None:
         if not paper and not live_opt_in:
             raise LiveTradingDisabled(
@@ -60,10 +62,14 @@ class AlpacaBrokerAdapter:
         if trade_client is not None:
             self._trade_client = trade_client
         else:
+            override = url_override or trading_base_url(paper=paper)
+            if override:
+                assert_not_live_url(override)
             self._trade_client = TradingClientSigned(
                 api_key=api_key,
                 secret_key=secret_key,
                 paper=paper,
+                url_override=override,
             )
 
     @property

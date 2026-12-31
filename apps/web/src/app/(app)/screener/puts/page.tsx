@@ -379,6 +379,40 @@ export default function PutScreenerPage() {
             columns={PUT_COLUMNS}
             data={results as unknown as Record<string, unknown>[]}
           />
+          <div className="px-6 py-4 border-t border-gray-200 space-y-2">
+            {results.map((row) => (
+              <button
+                key={row.symbol}
+                data-testid={`sell-put-${row.underlying}`}
+                className="mr-2 px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md"
+                onClick={async () => {
+                  setError(null);
+                  const res = await apiFetch('/api/orders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      symbol: row.symbol,
+                      underlying: row.underlying,
+                      intent_type: 'sell_put',
+                      qty: 1,
+                      strike: row.strike,
+                      delta: row.delta,
+                      paper: true,
+                    }),
+                  });
+                  const body = await res.json().catch(() => null);
+                  if (!res.ok) {
+                    setError(body?.detail ?? `Order request failed (${res.status})`);
+                    return;
+                  }
+                  setError(null);
+                  alert(`Queued for approval: ${body.status}`);
+                }}
+              >
+                Sell put {row.underlying}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

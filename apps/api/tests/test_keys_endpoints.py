@@ -46,7 +46,7 @@ async def test_store_alpaca_key(client, mock_db):
     assert body["key_name"] == "api_key"
 
     # Verify db.execute was called with encrypted bytes, not plaintext
-    mock_db.execute.assert_awaited_once()
+    assert mock_db.execute.await_count >= 1
     call_args = mock_db.execute.call_args[0]
     # Positional args: (sql, user_id, provider, key_name, enc_val, enc_dek, nonce, dek_nonce, is_paper)
     encrypted_value = call_args[4]
