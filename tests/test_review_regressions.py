@@ -141,6 +141,18 @@ def test_parse_contract_reads_strike_from_symbol():
     assert expiry == "270130"
 
 
+def test_daily_notional_excludes_the_order_being_submitted():
+    from core.risk_engine import RiskEngine
+
+    intent = valid_put_intent(notional=5500.0)
+    context = valid_context(daily_notional_used=4500.0, budget_remaining=5500.0)
+    decision = RiskEngine().evaluate(intent, context)
+    assert decision.allowed is True
+    doubled = valid_context(daily_notional_used=10000.0, budget_remaining=0.0)
+    blocked = RiskEngine().evaluate(intent, doubled)
+    assert blocked.allowed is False
+
+
 def test_missing_earnings_still_fail_closed():
     from core.risk_engine import RiskEngine
 

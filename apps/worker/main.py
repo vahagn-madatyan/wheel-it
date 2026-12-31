@@ -94,7 +94,11 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                 continue
             try:
                 api_key, secret_key, positions, context, _account_id, _option, _stock = (
-                    await broker_context(conn, user_id)
+                    await broker_context(
+                        conn,
+                        user_id,
+                        exclude_client_order_id=intent.idempotency_key,
+                    )
                 )
             except (MissingRiskInput, Exception) as exc:
                 logger.warning("worker refused submit: %s", exc)
@@ -114,6 +118,13 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
             except OrderGatewayError as exc:
                 logger.warning("worker submit refused: %s", exc)
                 continue
+            if result.status == "rejected":
+                gateway.ledger.mark_status(
+                    user_id, intent.idempotency_key, "rejected"
+                )
+                entry = gateway.ledger.get(user_id, intent.idempotency_key)
+                if entry is not None and result.reasons:
+                    entry.reject_reasons = list(result.reasons)
             await persist_gateway(conn, user_id, gateway, intent)
             if result.status == "submitted":
                 submitted += 1

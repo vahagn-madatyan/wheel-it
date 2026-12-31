@@ -284,7 +284,9 @@ def _require_number(value: Any, label: str) -> float:
         raise MissingRiskInput(f"{label} is invalid; fail closed") from exc
 
 
-async def ledger_daily_notional(db, user_id: str) -> float:
+async def ledger_daily_notional(
+    db, user_id: str, exclude_client_order_id: Optional[str] = None
+) -> float:
     value = await db.fetchval(
         """
         SELECT COALESCE(SUM(notional), 0)
@@ -292,8 +294,10 @@ async def ledger_daily_notional(db, user_id: str) -> float:
         WHERE user_id = $1
           AND created_at::date = CURRENT_DATE
           AND status IN ('pending_approval', 'approved', 'submitting', 'submitted')
+          AND ($2::text IS NULL OR client_order_id <> $2)
         """,
         uuid.UUID(user_id),
+        exclude_client_order_id,
     )
     return float(value or 0)
 
@@ -330,7 +334,9 @@ def fetch_option_quote(option_client, symbol: str) -> tuple[float, datetime]:
     return float(snap.greeks.delta), timestamp
 
 
-async def broker_context(db, user_id: str) -> tuple[str, str, Any, RiskContext, str, Any, Any]:
+async def broker_context(
+    db, user_id: str, exclude_client_order_id: Optional[str] = None
+) -> tuple[str, str, Any, RiskContext, str, Any, Any]:
     api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
     if not is_paper:
         raise LiveEndpointRefused("live trading requires explicit per-account opt-in")
@@ -355,7 +361,9 @@ async def broker_context(db, user_id: str) -> tuple[str, str, Any, RiskContext, 
         DEFAULT_RISK_CONFIG.default_budget,
     )
     budget = await account_budget(db, user_id, account_id)
-    used = await ledger_daily_notional(db, user_id)
+    used = await ledger_daily_notional(
+        db, user_id, exclude_client_order_id=exclude_client_order_id
+    )
     context = RiskContext(
         open_positions=len(positions),
         contracts_on_symbol=0,

@@ -280,6 +280,12 @@ def drive_user(page, user: dict, label: str) -> str:
             pass
         approve_pending(page, f"{label}-call")
         wait_for_position(page, user["symbol"], f"{label}-call")
+        call_orders = api_get(token, "/api/orders").json().get("orders") or []
+        if not any(
+            o.get("intent_type") == "sell_call" and o.get("status") == "submitted"
+            for o in call_orders
+        ):
+            raise Fail(f"{label}: covered call was not submitted after approval: {call_orders}")
 
         page.goto(f"{WEB}/wheel")
         page.click("[data-testid=kill-switch]")
