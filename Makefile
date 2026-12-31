@@ -25,5 +25,6 @@ build:
 
 secret-scan:
 	$(PYTHON) scripts/secret_scan.py
+	bash scripts/run_gitleaks.sh
 
 preflight: lint typecheck test build secret-scan

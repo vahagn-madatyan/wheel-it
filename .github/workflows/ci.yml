@@ -5,10 +5,15 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   python:
     name: lint, typecheck, unit tests, build
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -32,6 +37,8 @@ jobs:
   secret-scan:
     name: secret scanning
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,9 +49,7 @@ jobs:
       - name: Secret scan
         run: python scripts/secret_scan.py
       - name: Gitleaks
-        run: |
-          curl -sSL https://github.com/gitleaks/gitleaks/releases/download/v8.24.3/gitleaks_8.24.3_linux_x64.tar.gz | tar -xz gitleaks
-          ./gitleaks detect --no-git --source . --redact --verbose
+        run: bash scripts/run_gitleaks.sh
 
   # Future jobs — enable when the hosted API/web CI images are ready.
   # The API tests already run inside the python job via make preflight.

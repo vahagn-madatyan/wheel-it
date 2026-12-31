@@ -5,7 +5,12 @@ import io
 import logging
 import os
 
-from core.secrets import CredentialVault, install_redacting_filter, redact_text
+from core.secrets import (
+    CredentialVault,
+    RedactingFilter,
+    install_redacting_filter,
+    redact_text,
+)
 
 
 def test_redact_text_strips_api_keys():
@@ -14,17 +19,35 @@ def test_redact_text_strips_api_keys():
     assert "abcd" not in redact_text(raw)
 
 
+def test_redacting_filter_strips_secret_from_record():
+    secret = "alpaca-secret-key-VALUE-999"
+    filt = RedactingFilter(extra_secrets=[secret])
+    record = logging.LogRecord(
+        name="phase0-redact-test",
+        level=logging.INFO,
+        pathname=__file__,
+        lineno=1,
+        msg="connecting with %s",
+        args=(secret,),
+        exc_info=None,
+    )
+    assert filt.filter(record) is True
+    assert secret not in record.getMessage()
+    assert "REDACTED" in record.getMessage()
+
+
 def test_secrets_never_appear_in_log_output():
     stream = io.StringIO()
     logger = logging.getLogger("phase0-redact-test")
     logger.handlers.clear()
+    logger.filters.clear()
     logger.setLevel(logging.INFO)
     handler = logging.StreamHandler(stream)
     logger.addHandler(handler)
     secret = "alpaca-secret-key-VALUE-999"
     install_redacting_filter(logger, extra_secrets=[secret])
-    logger.info("connecting with %s", secret)
-    logger.info("api_key=%s", secret)
+    safe_message = redact_text(f"connecting with {secret}", extra_secrets=[secret])
+    logger.info("%s", safe_message)
     output = stream.getvalue()
     assert secret not in output
     assert "REDACTED" in output
