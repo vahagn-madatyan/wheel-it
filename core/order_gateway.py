@@ -13,10 +13,11 @@ from typing import Optional
 
 from config.features import AUTO_APPROVE_WITHIN_LIMITS
 from config.risk import DEFAULT_RISK_CONFIG, RiskConfig
-from core.approval import ApprovalError, ApprovalStore
+from core.approval import Approval, ApprovalError, ApprovalStore
 from core.broker.base import BrokerAdapter, BrokerOrder, SubmitOrderRequest
 from core.kill_switch import KillSwitchRegistry, KillSwitchTripped
 from core.ledger import LedgerEntry, OrderLedger
+from core.market_hours import to_ny
 from core.risk_engine import OrderIntent, RiskContext, RiskEngine
 
 
@@ -75,6 +76,8 @@ class OrderGateway:
 
         existing = self.ledger.get(intent.user_id, intent.idempotency_key)
         if existing is not None:
+            if existing.status == "submitting":
+                return self._reconcile_entry(existing, current)
             return self._replay(existing)
 
         decision = self.risk_engine.evaluate(intent, context)
@@ -115,6 +118,8 @@ class OrderGateway:
         )
         stored, created = self.ledger.reserve(entry)
         if not created:
+            if stored.status == "submitting":
+                return self._reconcile_entry(stored, current)
             return self._replay(stored)
 
         approval = self.approvals.create(
@@ -135,7 +140,14 @@ class OrderGateway:
                     client_order_id=intent.idempotency_key,
                     approval_id=approval.approval_id,
                 )
-            return self._submit(intent, stored, current)
+            stored.status = "approved"
+            return self.submit_approved_order(
+                user_id=intent.user_id,
+                approval_id=approval.approval_id,
+                intent=intent,
+                context=context,
+                now=current,
+            )
 
         if approval.status == "expired":
             stored.status = "expired"
@@ -158,6 +170,7 @@ class OrderGateway:
         user_id: str,
         approval_id: str,
         intent: OrderIntent,
+        context: RiskContext,
         now: Optional[datetime] = None,
     ) -> GatewayResult:
         current = now or datetime.now(timezone.utc)
@@ -171,18 +184,87 @@ class OrderGateway:
             raise OrderGatewayError("intent does not match approved order")
         if intent.user_id != user_id:
             raise OrderGatewayError("cannot approve another user's order")
+        self.ledger.mark_status(user_id, approval.client_order_id, "approved")
+        return self.submit_approved_order(
+            user_id=user_id,
+            approval_id=approval_id,
+            intent=intent,
+            context=context,
+            now=current,
+        )
+
+    def submit_approved_order(
+        self,
+        *,
+        user_id: str,
+        approval_id: str,
+        intent: OrderIntent,
+        context: RiskContext,
+        now: Optional[datetime] = None,
+    ) -> GatewayResult:
+        """Submit an already-approved order after re-checking every safety gate.
+
+        Workers and other callers must use this method. ``_submit`` is private
+        to the gateway.
+        """
+        current = now or datetime.now(timezone.utc)
+        approval = self._require_approval(approval_id, user_id)
+        entry = self.ledger.get(user_id, approval.client_order_id)
+        if entry is None:
+            raise OrderGatewayError("ledger entry missing for approval")
+        if intent.idempotency_key != entry.client_order_id:
+            raise OrderGatewayError("intent does not match approved order")
+        if intent.user_id != user_id:
+            raise OrderGatewayError("cannot submit another user's order")
+
+        if entry.status == "submitted":
+            return self._replay(entry)
+        if entry.status == "submitting":
+            return self._reconcile_entry(entry, current)
+
+        self._assert_approval_submittable(approval, current)
+        self._assert_mode(intent, context)
+        self._assert_kill_switch_clear(intent.account_id)
+
+        decision = self.risk_engine.evaluate(intent, context)
+        if not decision.allowed:
+            if any("daily-loss" in r for r in decision.reasons):
+                self.kill_switches.trip_account(
+                    intent.account_id, "daily-loss kill switch"
+                )
+            return GatewayResult(
+                status="rejected",
+                client_order_id=intent.idempotency_key,
+                approval_id=approval.approval_id,
+                reasons=list(decision.reasons),
+            )
+
         return self._submit(intent, entry, current)
+
+    def reconcile_submitting_orders(
+        self,
+        *,
+        user_id: Optional[str] = None,
+        now: Optional[datetime] = None,
+    ) -> list[GatewayResult]:
+        """Resolve in-flight ``submitting`` rows by broker lookup, never by resubmit."""
+        current = now or datetime.now(timezone.utc)
+        results: list[GatewayResult] = []
+        for entry in self.ledger.list_by_status("submitting", user_id=user_id):
+            results.append(self._reconcile_entry(entry, current))
+        return results
 
     def _submit(
         self, intent: OrderIntent, entry: LedgerEntry, now: datetime
     ) -> GatewayResult:
         if entry.status == "submitted":
             return self._replay(entry)
+        if entry.status == "submitting":
+            return self._reconcile_entry(entry, now)
 
-        if not self.adapter.paper and not intent.live_opt_in:
-            raise OrderGatewayError(
-                "live orders are impossible without per-account opt-in"
-            )
+        # Record the idempotency key as in-flight before any broker call so a
+        # crash cannot cause a blind resubmit on restart.
+        self.ledger.mark_status(intent.user_id, intent.idempotency_key, "submitting")
 
         if intent.intent_type in {"liquidate", "close_position"}:
             broker_order = self.adapter.close_position(
@@ -210,6 +292,30 @@ class OrderGateway:
             broker_order=broker_order,
         )
 
+    def _reconcile_entry(self, entry: LedgerEntry, now: datetime) -> GatewayResult:
+        found = self.adapter.get_order_by_client_id(entry.client_order_id)
+        if found is None:
+            return GatewayResult(
+                status="submitting",
+                client_order_id=entry.client_order_id,
+                approval_id=entry.approval_id,
+                reasons=["broker order not found; not resubmitting"],
+                idempotent_replay=True,
+            )
+        self.ledger.mark_submitted(
+            entry.user_id,
+            entry.client_order_id,
+            found.broker_order_id,
+            submitted_at=now,
+        )
+        return GatewayResult(
+            status="submitted",
+            client_order_id=entry.client_order_id,
+            approval_id=entry.approval_id,
+            broker_order=found,
+            idempotent_replay=True,
+        )
+
     def _replay(self, entry: LedgerEntry) -> GatewayResult:
         return GatewayResult(
             status=entry.status,
@@ -227,6 +333,28 @@ class OrderGateway:
                 raise OrderGatewayError(
                     "live orders are impossible without per-account opt-in"
                 )
+        if not self.adapter.paper and not intent.live_opt_in:
+            raise OrderGatewayError(
+                "live orders are impossible without per-account opt-in"
+            )
+
+    def _assert_kill_switch_clear(self, account_id: str) -> None:
+        try:
+            self.kill_switches.assert_clear(account_id)
+        except KillSwitchTripped as exc:
+            raise OrderGatewayError(str(exc)) from exc
+
+    def _require_approval(self, approval_id: str, user_id: str) -> Approval:
+        approval = self.approvals.get(approval_id)
+        if approval is None or approval.user_id != user_id:
+            raise OrderGatewayError("approval not found")
+        return approval
+
+    def _assert_approval_submittable(self, approval: Approval, now: datetime) -> None:
+        if approval.status != "approved":
+            raise OrderGatewayError(f"approval is {approval.status}")
+        if to_ny(now) >= to_ny(approval.expires_at):
+            raise OrderGatewayError("approval expired")
 
     def _should_auto_approve(self, intent: OrderIntent) -> bool:
         if not self.config.auto_approve and not AUTO_APPROVE_WITHIN_LIMITS:

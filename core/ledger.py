@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 
 
 class DuplicateClientOrderId(RuntimeError):
@@ -30,6 +30,7 @@ class LedgerEntry:
     broker_order_id: Optional[str] = None
     approval_id: Optional[str] = None
     reject_reasons: list[str] = field(default_factory=list)
+    intent_payload: Optional[dict[str, Any]] = None
 
 
 class OrderLedger:
@@ -43,6 +44,14 @@ class OrderLedger:
 
     def list_for_user(self, user_id: str) -> list[LedgerEntry]:
         return [e for (uid, _), e in self._entries.items() if uid == user_id]
+
+    def list_by_status(
+        self, status: str, *, user_id: Optional[str] = None
+    ) -> list[LedgerEntry]:
+        rows = [e for e in self._entries.values() if e.status == status]
+        if user_id is not None:
+            rows = [e for e in rows if e.user_id == user_id]
+        return rows
 
     def reserve(self, entry: LedgerEntry) -> tuple[LedgerEntry, bool]:
         """Insert a new row or return the existing one.

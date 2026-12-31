@@ -26,6 +26,9 @@ create table if not exists public.global_kill_switch (
 );
 
 -- Order ledger with unique client order IDs per user.
+-- status includes pending_approval, approved, submitting, submitted,
+-- rejected, and expired. A submitting row is reconciled by looking up
+-- client_order_id at the broker; it is never blindly resubmitted.
 create table if not exists public.order_ledger (
     id                uuid primary key default gen_random_uuid(),
     user_id           uuid references public.profiles(id) on delete cascade not null,
@@ -39,6 +42,7 @@ create table if not exists public.order_ledger (
     broker_order_id   text,
     approval_id       uuid,
     reject_reasons    jsonb,
+    intent_payload    jsonb,
     created_at        timestamptz default now() not null,
     submitted_at      timestamptz,
     unique (user_id, client_order_id)

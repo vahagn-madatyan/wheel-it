@@ -9,6 +9,10 @@ paths = [
   '''(^|/)tests/''',
   '''(^|/)apps/api/tests/''',
   '''(^|/)\.planning/''',
+  '''(^|/)apps/web/\.next/''',
+  '''(^|/)apps/web/node_modules/''',
+  '''(^|/)artifacts/''',
+  '''(^|/)\.venv/''',
 ]
 regexes = [
   '''test-key[A-Za-z0-9-]*''',

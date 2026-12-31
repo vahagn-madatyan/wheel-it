@@ -73,10 +73,11 @@ def test_cli_common_create_broker_client(monkeypatch):
 
     # Mock BrokerClient to avoid real API calls
     class MockBrokerClient:
-        def __init__(self, api_key, secret_key, paper):
+        def __init__(self, api_key, secret_key, paper=True, live_opt_in=False):
             self.api_key = api_key
             self.secret_key = secret_key
             self.paper = paper
+            self.live_opt_in = live_opt_in
 
     import core.cli_common as cli_mod
     import core.broker_client as bc_mod

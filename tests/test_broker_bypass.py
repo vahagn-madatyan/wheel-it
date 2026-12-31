@@ -94,6 +94,23 @@ def test_run_strategy_does_not_call_broker_order_methods():
     assert "request_order" in source
 
 
+def test_private_submit_is_not_called_outside_gateway():
+    offenders = []
+    for path in _iter_python_files():
+        if path == ROOT / "core" / "order_gateway.py":
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                if node.func.attr == "_submit":
+                    offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:_submit")
+            if isinstance(node, ast.Attribute) and node.attr == "_submit":
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:_submit")
+    assert offenders == [], "OrderGateway._submit leaked outside the gateway:\n" + "\n".join(
+        offenders
+    )
+
+
 def test_stdlib_logging_is_not_shadowed():
     import logging
 
