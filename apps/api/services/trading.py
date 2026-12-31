@@ -61,7 +61,7 @@ async def load_gateway(db, user_id: str, api_key: str, secret_key: str) -> Order
                 submitted_at=row["submitted_at"],
                 broker_order_id=row["broker_order_id"],
                 approval_id=str(row["approval_id"]) if row["approval_id"] else None,
-                reject_reasons=list(row["reject_reasons"] or []),
+                reject_reasons=_as_reasons(row["reject_reasons"]),
                 intent_payload=_as_payload(row["intent_payload"]),
             )
         )
@@ -162,6 +162,16 @@ async def persist_gateway(db, user_id: str, gateway: OrderGateway, intent: Optio
             approval.expires_at,
             approval.decided_at,
         )
+
+
+def _as_reasons(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        raw = json.loads(raw)
+    if isinstance(raw, list):
+        return [str(item) for item in raw]
+    return []
 
 
 def _as_payload(raw: Any) -> Optional[dict[str, Any]]:
