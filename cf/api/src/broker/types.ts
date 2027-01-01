@@ -1,0 +1,49 @@
+export interface BrokerOrder {
+  clientOrderId: string;
+  brokerOrderId: string;
+  symbol: string;
+  qty: number;
+  side: string;
+  status: string;
+  submittedAt: Date;
+  orderType: string;
+  limitPrice?: number | null;
+}
+
+export interface BrokerPosition {
+  symbol: string;
+  qty: number;
+  assetClass: string;
+  avgEntryPrice: number;
+}
+
+export interface SubmitOrderRequest {
+  symbol: string;
+  qty: number;
+  side: string;
+  clientOrderId: string;
+  orderType: string;
+  timeInForce: string;
+  limitPrice?: number | null;
+}
+
+export interface Quote {
+  symbol: string;
+  bid: number | null;
+  ask: number | null;
+  timestamp: Date | null;
+  delta: number | null;
+}
+
+export interface BrokerAdapter {
+  readonly paper: boolean;
+  submitOrder(request: SubmitOrderRequest): Promise<BrokerOrder>;
+  closePosition(
+    symbol: string,
+    clientOrderId: string,
+    limitPrice: number,
+  ): Promise<BrokerOrder>;
+  getPositions(): Promise<BrokerPosition[]>;
+  getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
+  getQuote?(symbol: string): Promise<Quote>;
+}

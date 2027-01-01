@@ -1,0 +1,96 @@
+export class DuplicateClientOrderId extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DuplicateClientOrderId";
+  }
+}
+
+export interface LedgerEntry {
+  clientOrderId: string;
+  userId: string;
+  accountId: string;
+  symbol: string;
+  intentType: string;
+  qty: number;
+  notional: number;
+  status: string;
+  createdAt: Date;
+  submittedAt?: Date | null;
+  brokerOrderId?: string | null;
+  approvalId?: string | null;
+  rejectReasons: string[];
+  intentPayload?: Record<string, unknown> | null;
+}
+
+export class OrderLedger {
+  private readonly entries = new Map<string, LedgerEntry>();
+
+  private key(userId: string, clientOrderId: string): string {
+    return `${userId}::${clientOrderId}`;
+  }
+
+  get(userId: string, clientOrderId: string): LedgerEntry | undefined {
+    return this.entries.get(this.key(userId, clientOrderId));
+  }
+
+  listForUser(userId: string): LedgerEntry[] {
+    return [...this.entries.values()].filter((entry) => entry.userId === userId);
+  }
+
+  listByStatus(status: string, userId?: string): LedgerEntry[] {
+    return [...this.entries.values()].filter(
+      (entry) =>
+        entry.status === status && (userId == null || entry.userId === userId),
+    );
+  }
+
+  reserve(entry: LedgerEntry): { entry: LedgerEntry; created: boolean } {
+    const key = this.key(entry.userId, entry.clientOrderId);
+    const existing = this.entries.get(key);
+    if (existing) {
+      if (
+        existing.symbol !== entry.symbol ||
+        existing.qty !== entry.qty ||
+        existing.intentType !== entry.intentType ||
+        existing.accountId !== entry.accountId
+      ) {
+        throw new DuplicateClientOrderId(
+          `client_order_id ${entry.clientOrderId} already used with a different order payload`,
+        );
+      }
+      return { entry: existing, created: false };
+    }
+    this.entries.set(key, entry);
+    return { entry, created: true };
+  }
+
+  markSubmitted(
+    userId: string,
+    clientOrderId: string,
+    brokerOrderId: string,
+    submittedAt = new Date(),
+  ): LedgerEntry {
+    const entry = this.require(userId, clientOrderId);
+    if (entry.status === "submitted") {
+      return entry;
+    }
+    entry.status = "submitted";
+    entry.brokerOrderId = brokerOrderId;
+    entry.submittedAt = submittedAt;
+    return entry;
+  }
+
+  markStatus(userId: string, clientOrderId: string, status: string): LedgerEntry {
+    const entry = this.require(userId, clientOrderId);
+    entry.status = status;
+    return entry;
+  }
+
+  private require(userId: string, clientOrderId: string): LedgerEntry {
+    const entry = this.get(userId, clientOrderId);
+    if (!entry) {
+      throw new Error(`ledger entry not found: ${userId}/${clientOrderId}`);
+    }
+    return entry;
+  }
+}

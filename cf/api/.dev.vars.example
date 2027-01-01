@@ -1,0 +1,10 @@
+# Copy to .dev.vars for local wrangler. Never commit real secrets.
+WHEEL_TOKEN_KEK=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+WHEEL_DEV_AUTH=1
+WHEEL_ACCESS_AUD=wheel-it-local
+WHEEL_ACCESS_TEAM_DOMAIN=local.cloudflareaccess.com
+ALPACA_OAUTH_CLIENT_ID=local-client-id
+ALPACA_OAUTH_CLIENT_SECRET=local-client-secret
+ALPACA_OAUTH_AUTHORIZE_URL=http://127.0.0.1:8788/oauth/authorize
+ALPACA_OAUTH_TOKEN_URL=http://127.0.0.1:8788/oauth/token
+ALPACA_TRADING_BASE_URL=http://127.0.0.1:8789

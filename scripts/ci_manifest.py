@@ -20,6 +20,7 @@ class CheckStep:
     title: str
     argv: tuple[str, ...]
     env: tuple[tuple[str, str], ...] = ()
+    cwd: str | None = None
 
 
 # Order is the contract: local preflight and CI must run these in this sequence.
@@ -86,6 +87,36 @@ CI_STEPS: tuple[CheckStep, ...] = (
         (PYTHON, "-m", "build"),
     ),
     CheckStep(
+        "cf-install",
+        "pnpm install for the Cloudflare workspace",
+        ("pnpm", "install", "--frozen-lockfile"),
+        cwd="cf",
+    ),
+    CheckStep(
+        "cf-lint",
+        "Cloudflare TypeScript lint and broker guard",
+        ("pnpm", "lint"),
+        cwd="cf",
+    ),
+    CheckStep(
+        "cf-typecheck",
+        "Cloudflare TypeScript typecheck",
+        ("pnpm", "typecheck"),
+        cwd="cf",
+    ),
+    CheckStep(
+        "cf-test",
+        "Cloudflare vitest workers tests",
+        ("pnpm", "test"),
+        cwd="cf",
+    ),
+    CheckStep(
+        "cf-build",
+        "Cloudflare wrangler dry-run build",
+        ("pnpm", "build"),
+        cwd="cf",
+    ),
+    CheckStep(
         "secret-scan",
         "repository secret scan",
         (PYTHON, "scripts/secret_scan.py"),
@@ -98,7 +129,7 @@ CI_STEPS: tuple[CheckStep, ...] = (
 )
 
 # Fast mode is opt-in and skips the slower proof steps.
-FAST_SKIP = frozenset({"test", "build"})
+FAST_SKIP = frozenset({"test", "build", "cf-test", "cf-build"})
 
 # Workflow commands that are allowed in CI besides ``make preflight``.
 ALLOWED_CI_RUN_COMMANDS = frozenset(
@@ -107,5 +138,6 @@ ALLOWED_CI_RUN_COMMANDS = frozenset(
         "make secret-scan",
         "python scripts/secret_scan.py",
         "bash scripts/run_gitleaks.sh",
+        "corepack enable && corepack prepare pnpm@10.33.4 --activate",
     }
 )

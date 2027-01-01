@@ -1,0 +1,45 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "../..");
+
+describe("production wiring and broker bypass", () => {
+  it("does not install verification fakes in the production worker", () => {
+    const source = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    expect(source).not.toContain("installMarketCalendar");
+    expect(source).not.toContain("AlwaysOpenMarketCalendar");
+    expect(source).not.toContain("FakeEarningsProvider");
+    expect(source).not.toContain("verify_api");
+  });
+
+  it("keeps wrangler production vars paper-only and without fakes", () => {
+    const source = readFileSync(join(ROOT, "wrangler.jsonc"), "utf8");
+    expect(source).toContain('"PAPER_ONLY": "true"');
+    expect(source).toContain('"WHEEL_DEV_AUTH": "0"');
+    expect(source).not.toContain("AlwaysOpenMarketCalendar");
+    expect(source).toContain("paper-api.alpaca.markets");
+    expect(source).not.toContain("https://api.alpaca.markets/v2");
+  });
+
+  it("requires D1 migration fields for the ledger contract", () => {
+    const sql = readFileSync(join(ROOT, "migrations/0001_init.sql"), "utf8");
+    expect(sql).toContain("intent_payload");
+    expect(sql).toContain("client_order_id");
+    expect(sql).toContain("submitting");
+    expect(sql).not.toContain("auth.users");
+    expect(sql).not.toContain("jsonb");
+    expect(sql).not.toContain("ROW LEVEL SECURITY");
+  });
+
+  it("limits broker order calls to adapters and the gateway", () => {
+    const gateway = readFileSync(join(ROOT, "src/gateway/orderGateway.ts"), "utf8");
+    expect(gateway).toContain("submitOrder");
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    const durable = readFileSync(join(ROOT, "src/durable/TradingAccount.ts"), "utf8");
+    expect(index).not.toContain("submitOrder(");
+    expect(durable).toContain("submitApproved");
+    expect(durable).toContain("submitApprovedOrder");
+  });
+});

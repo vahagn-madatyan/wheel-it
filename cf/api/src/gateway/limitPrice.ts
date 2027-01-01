@@ -1,0 +1,30 @@
+import type { Quote } from "../broker/types";
+
+export class LimitPriceError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "LimitPriceError";
+  }
+}
+
+export function limitPriceFromQuote(
+  side: string,
+  quote: Quote,
+  boundBps: number,
+): number {
+  if (quote.bid == null || quote.ask == null) {
+    throw new LimitPriceError("fresh quote is missing; fail closed");
+  }
+  if (quote.bid <= 0 || quote.ask <= 0 || quote.ask < quote.bid) {
+    throw new LimitPriceError("quote is invalid; fail closed");
+  }
+  const mid = (quote.bid + quote.ask) / 2;
+  const bound = boundBps / 10_000;
+  const raw = side.toLowerCase() === "sell" ? quote.bid : quote.ask;
+  const min = mid * (1 - bound);
+  const max = mid * (1 + bound);
+  if (raw < min || raw > max) {
+    throw new LimitPriceError("limit price is outside the configured bound");
+  }
+  return Math.round(raw * 100) / 100;
+}
