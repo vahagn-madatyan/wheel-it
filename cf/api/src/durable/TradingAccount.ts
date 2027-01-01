@@ -44,6 +44,7 @@ export class TradingAccount extends DurableObject<Env> {
   private earnings: EarningsProvider = new FailClosedEarningsProvider();
   private testEarnings = new TestEarningsProvider();
   private chain: Promise<void> = Promise.resolve();
+  private testNowIso: string | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -80,7 +81,8 @@ export class TradingAccount extends DurableObject<Env> {
         reject_reasons TEXT,
         intent_payload TEXT,
         limit_price REAL,
-        sent_limit_price REAL
+        sent_limit_price REAL,
+        filled_at TEXT
       );
       CREATE TABLE IF NOT EXISTS approvals (
         approval_id TEXT PRIMARY KEY,
@@ -121,6 +123,11 @@ export class TradingAccount extends DurableObject<Env> {
     } catch {
       // column already present
     }
+    try {
+      this.sql().exec("ALTER TABLE ledger ADD COLUMN filled_at TEXT");
+    } catch {
+      // column already present
+    }
   }
 
   private restore(): void {
@@ -150,6 +157,7 @@ export class TradingAccount extends DurableObject<Env> {
           : null,
         limitPrice: row.limit_price == null ? null : Number(row.limit_price),
         sentLimitPrice: row.sent_limit_price == null ? null : Number(row.sent_limit_price),
+        filledAt: row.filled_at ? new Date(String(row.filled_at)) : null,
       });
     }
     for (const row of this.sql().exec("SELECT * FROM approvals").toArray()) {
@@ -341,6 +349,37 @@ export class TradingAccount extends DurableObject<Env> {
     this.testEarnings.missing = Boolean(flags.missingEarnings);
   }
 
+  async seedLedgerForTest(input: {
+    userId: string;
+    accountId: string;
+    symbol: string;
+    status: string;
+    createdAt: string;
+    filledAt?: string;
+    clientOrderId?: string;
+    notional?: number;
+  }): Promise<void> {
+    if (this.env.ENVIRONMENT !== "test") {
+      throw new Error("test seed is not available");
+    }
+    this.requireGateway().ledger.reserve({
+      clientOrderId: input.clientOrderId ?? `seed-${input.symbol}-${input.status}`,
+      userId: input.userId,
+      accountId: input.accountId,
+      symbol: input.symbol,
+      intentType: "sell_put",
+      qty: 1,
+      filledQty: input.status === "filled" ? 1 : 0,
+      notional: input.notional ?? 5500,
+      limitPrice: 1.24,
+      status: input.status,
+      createdAt: new Date(input.createdAt),
+      filledAt: input.filledAt ? new Date(input.filledAt) : null,
+      rejectReasons: [],
+    });
+    await this.persist();
+  }
+
   async seedApprovedForTest(input: {
     userId: string;
     accountId: string;
@@ -425,8 +464,8 @@ export class TradingAccount extends DurableObject<Env> {
       `INSERT OR REPLACE INTO ledger
        (client_order_id, user_id, account_id, symbol, intent_type, qty, filled_qty, notional, status,
         created_at, submitted_at, broker_order_id, approval_id, reject_reasons, intent_payload,
-        limit_price, sent_limit_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        limit_price, sent_limit_price, filled_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.clientOrderId,
       entry.userId,
       entry.accountId,
@@ -444,6 +483,7 @@ export class TradingAccount extends DurableObject<Env> {
       entry.intentPayload ? JSON.stringify(entry.intentPayload) : null,
       entry.limitPrice ?? null,
       entry.sentLimitPrice ?? null,
+      entry.filledAt ? entry.filledAt.toISOString() : null,
     );
   }
 
@@ -452,8 +492,8 @@ export class TradingAccount extends DurableObject<Env> {
       `INSERT INTO order_ledger
        (id, user_id, account_id, client_order_id, symbol, intent_type, qty, notional, status,
         broker_order_id, approval_id, reject_reasons, intent_payload, created_at, submitted_at,
-        limit_price, sent_limit_price)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        limit_price, sent_limit_price, filled_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, client_order_id) DO UPDATE SET
          status = excluded.status,
          broker_order_id = excluded.broker_order_id,
@@ -462,7 +502,8 @@ export class TradingAccount extends DurableObject<Env> {
          intent_payload = excluded.intent_payload,
          submitted_at = excluded.submitted_at,
          limit_price = excluded.limit_price,
-         sent_limit_price = excluded.sent_limit_price`,
+         sent_limit_price = excluded.sent_limit_price,
+         filled_at = excluded.filled_at`,
     )
       .bind(
         `${entry.userId}:${entry.clientOrderId}`,
@@ -482,6 +523,7 @@ export class TradingAccount extends DurableObject<Env> {
         entry.submittedAt ? entry.submittedAt.toISOString() : null,
         entry.limitPrice ?? null,
         entry.sentLimitPrice ?? null,
+        entry.filledAt ? entry.filledAt.toISOString() : null,
       )
       .run();
   }
@@ -508,10 +550,29 @@ export class TradingAccount extends DurableObject<Env> {
     }
   }
 
+  async runAlarmForTest(): Promise<void> {
+    if (this.env.ENVIRONMENT !== "test") {
+      throw new Error("test alarm is not available");
+    }
+    await this.alarm();
+  }
+
+  async rememberTestNow(nowIso: string): Promise<void> {
+    if (this.env.ENVIRONMENT === "test") {
+      this.testNowIso = nowIso;
+    }
+  }
+
+  private clock(nowIso?: string): Date {
+    if (this.env.ENVIRONMENT === "test" && this.testNowIso) {
+      return new Date(this.testNowIso);
+    }
+    return nowIso ? new Date(nowIso) : new Date();
+  }
+
   private async serverInputs(
     request: ServerOrderRequest,
     now: Date,
-    countPendingApprovals = true,
   ): Promise<{ intent: OrderIntent; context: RiskContext }> {
     await this.ensureProductionAdapter();
     const meta = this.readMeta();
@@ -525,7 +586,6 @@ export class TradingAccount extends DurableObject<Env> {
       ledger: this.requireGateway().ledger,
       budget: requireBudget(meta.budget),
       now,
-      countPendingApprovals,
     });
     if (this.env.ENVIRONMENT === "test") {
       const adapter = this.adapter;
@@ -619,7 +679,13 @@ export class TradingAccount extends DurableObject<Env> {
                     : null;
       if (next) {
         try {
-          this.requireGateway().ledger.markStatus(meta.userId, entry.clientOrderId, next);
+          this.requireGateway().ledger.markStatus(
+            meta.userId,
+            entry.clientOrderId,
+            next,
+            undefined,
+            this.clock(),
+          );
         } catch {
           // Keep the prior status so exposure stays counted.
         }
@@ -831,7 +897,6 @@ export class TradingAccount extends DurableObject<Env> {
           idempotencyKey: entry.clientOrderId,
         },
         new Date(input.nowIso),
-        false,
       );
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "fail closed");
@@ -848,7 +913,9 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async submitApprovedOrders(nowIso: string): Promise<GatewayResult[]> {
-    return this.withAccountLock(() => this.submitApprovedOrdersLocked(nowIso));
+    return this.withAccountLock(() =>
+      this.submitApprovedOrdersLocked(this.clock(nowIso).toISOString()),
+    );
   }
 
   private async submitApprovedOrdersLocked(nowIso: string): Promise<GatewayResult[]> {
@@ -972,7 +1039,7 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   private async alarmLocked(): Promise<void> {
-    const now = new Date();
+    const now = this.clock();
     try {
       await this.ensureProductionAdapter();
     } catch (error) {

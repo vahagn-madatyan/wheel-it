@@ -55,6 +55,7 @@ export interface LedgerEntry {
   status: string;
   createdAt: Date;
   submittedAt?: Date | null;
+  filledAt?: Date | null;
   brokerOrderId?: string | null;
   approvalId?: string | null;
   rejectReasons: string[];
@@ -125,6 +126,7 @@ export class OrderLedger {
     clientOrderId: string,
     status: string,
     expectedFrom?: string,
+    at?: Date,
   ): LedgerEntry {
     const entry = this.require(userId, clientOrderId);
     if (expectedFrom && entry.status !== expectedFrom) {
@@ -134,6 +136,10 @@ export class OrderLedger {
     }
     assertLedgerTransition(entry.status, status);
     entry.status = status;
+    if (status === "filled") {
+      entry.filledAt = at ?? new Date();
+      entry.filledQty = entry.filledQty ?? entry.qty;
+    }
     return entry;
   }
 

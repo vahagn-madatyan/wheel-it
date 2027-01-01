@@ -1,5 +1,14 @@
 export const NY_TZ = "America/New_York";
 
+export function nyTradeDate(moment: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: NY_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(moment);
+}
+
 export interface MarketCalendar {
   isMarketOpen(moment: Date): boolean;
   sessionCloseOn(moment: Date): Date;

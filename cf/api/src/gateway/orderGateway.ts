@@ -158,7 +158,12 @@ export class OrderGateway {
       try {
         this.approvals.autoApprove(approval, now);
       } catch {
-        reserved.entry.status = "pending_approval";
+        this.ledger.markStatus(
+          intent.userId,
+          intent.idempotencyKey,
+          "pending_approval",
+          "pending_approval",
+        );
         return {
           status: "pending_approval",
           clientOrderId: intent.idempotencyKey,
@@ -472,9 +477,6 @@ export class OrderGateway {
       timestamp: intent.quoteTimestamp ?? null,
       delta: intent.delta ?? null,
     };
-    if (intent.limitPrice != null) {
-      return intent.limitPrice;
-    }
     return limitPriceFromQuote(intent.side, quote, this.config.limitPriceBoundBps);
   }
 

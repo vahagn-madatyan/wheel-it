@@ -29,21 +29,21 @@ describe("unit safety regressions", () => {
     expect(approval.status).toBe("pending");
   });
 
-  it("bounds a pre-set limit price against the fresh quote", async () => {
+  it("ignores a caller-supplied limit and stores the server quote price", async () => {
     const adapter = new FakeBrokerAdapter(true);
     const gateway = new OrderGateway(adapter);
     const intent = validPutIntent({ limitPrice: 9.99 });
     const pending = await gateway.requestOrder(intent, validContext(), NOW);
-    await expect(
-      gateway.approveAndSubmit({
-        userId: "user-a",
-        approvalId: pending.approvalId!,
-        intent,
-        context: validContext(),
-        now: NOW,
-      }),
-    ).rejects.toThrow(/bound|limit/);
-    expect(adapter.submitCalls).toBe(0);
+    expect(gateway.ledger.get("user-a", intent.idempotencyKey)?.limitPrice).toBe(1.24);
+    const submitted = await gateway.approveAndSubmit({
+      userId: "user-a",
+      approvalId: pending.approvalId!,
+      intent,
+      context: validContext(),
+      now: NOW,
+    });
+    expect(submitted.status).toBe("submitted");
+    expect(adapter.submitted[0]?.limitPrice).toBe(1.24);
   });
 
   it("uses the New York date for the earnings window", () => {
@@ -337,6 +337,7 @@ describe("unit safety regressions", () => {
           notional: 5000,
           status: "filled",
           createdAt: NOW,
+          filledAt: NOW,
           rejectReasons: [],
         },
       ],

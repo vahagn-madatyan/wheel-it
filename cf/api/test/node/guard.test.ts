@@ -80,6 +80,23 @@ describe("production wiring and broker bypass", () => {
     expect(scheduled).toContain("assertPaperOnlyBoot");
   });
 
+  it("writes ledger status only through markStatus or markSubmitted", () => {
+    const files = [
+      "src/gateway/orderGateway.ts",
+      "src/durable/TradingAccount.ts",
+      "src/index.ts",
+      "src/sources.ts",
+    ];
+    for (const file of files) {
+      const source = readFileSync(join(ROOT, file), "utf8");
+      expect(source, file).not.toMatch(/reserved\.entry\.status\s*=(?!=)/);
+      expect(source, file).not.toMatch(/entry\.status\s*=(?!=)/);
+    }
+    const ledger = readFileSync(join(ROOT, "src/ledger/memory.ts"), "utf8");
+    expect(ledger).toContain("markStatus(");
+    expect(ledger).toContain("entry.status = status");
+  });
+
   it("does not hardcode account balances", () => {
     const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
     const account = index.slice(index.indexOf("async function handleAccount"));

@@ -550,6 +550,9 @@ async function handleCreateProposal(
     });
   }
   const now = testNow(request, env);
+  if (env.ENVIRONMENT === "test") {
+    await stub.rememberTestNow(now.toISOString());
+  }
   try {
     const result = await stub.proposeAndQueue({
       userId,
@@ -657,6 +660,7 @@ async function handleApprove(
   }
   const now = testNow(request, env);
   if (env.ENVIRONMENT === "test") {
+    await stub.rememberTestNow(now.toISOString());
     const missing = request.headers.get("X-Wheel-Test-Missing-Source");
     const bid = request.headers.get("X-Wheel-Test-Quote-Bid");
     const ask = request.headers.get("X-Wheel-Test-Quote-Ask");

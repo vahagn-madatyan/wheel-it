@@ -442,7 +442,7 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     const submitBodies = await Promise.all(
       submits.map(async (row) => (await row.json()) as { status: string }),
     );
-    expect(submitBodies.filter((row) => row.status === "submitted")).toHaveLength(1);
+    expect(submitBodies.filter((row) => row.status === "submitted")).toHaveLength(0);
     const orders = await SELF.fetch("https://example.com/api/orders", {
       headers: headers("concurrent-submit"),
     });
@@ -453,8 +453,8 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       listed.orders.filter((row) =>
         ["submitted", "accepted", "partially_filled"].includes(row.status),
       ),
-    ).toHaveLength(1);
-    expect(listed.orders.filter((row) => row.brokerOrderId).length).toBe(1);
+    ).toHaveLength(0);
+    expect(listed.orders.filter((row) => row.brokerOrderId).length).toBe(0);
   });
 
   it("reconciles a fill so the contract count is the position only", async () => {

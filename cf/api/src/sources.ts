@@ -2,7 +2,7 @@ import type { BrokerAdapter, BrokerOrder, BrokerPosition } from "./broker/types"
 import type { EarningsProvider } from "./earnings";
 import type { LedgerEntry, OrderLedger } from "./ledger/memory";
 import type { OrderIntent, RiskContext } from "./risk/engine";
-import { NY_TZ } from "./calendar/market";
+import { nyTradeDate } from "./calendar/market";
 import { parseContract } from "./wheel/state";
 
 export class MissingRiskSource extends Error {
@@ -23,24 +23,15 @@ export interface ServerOrderRequest {
   idempotencyKey: string;
 }
 
-const TERMINAL_LEDGER = new Set([
+const TERMINAL_NON_FILLED = new Set([
   "rejected",
   "expired",
   "canceled",
   "cancelled",
-  "filled",
   "failed",
 ]);
 
-const DAILY_NOTIONAL_STATUSES = new Set([
-  "pending_approval",
-  "approved",
-  "submitting",
-  "submitted",
-  "accepted",
-  "partially_filled",
-  "filled",
-]);
+const TERMINAL_LEDGER = new Set([...TERMINAL_NON_FILLED, "filled"]);
 const TERMINAL_BROKER = new Set([
   "filled",
   "canceled",
@@ -67,14 +58,7 @@ interface WorkingOrder {
   notional: number;
 }
 
-export function nyTradeDate(moment: Date): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: NY_TZ,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(moment);
-}
+export { nyTradeDate };
 
 export function collectExposure(input: {
   positions: BrokerPosition[];
@@ -82,7 +66,6 @@ export function collectExposure(input: {
   openOrders: BrokerOrder[];
   excludeClientOrderId?: string;
   now?: Date;
-  countPendingApprovals?: boolean;
 }): {
   openPositions: number;
   contractsOnUnderlying: (underlying: string) => number;
@@ -106,12 +89,6 @@ export function collectExposure(input: {
       continue;
     }
     if (!isWorkingLedgerStatus(entry.status)) {
-      continue;
-    }
-    if (
-      input.countPendingApprovals === false &&
-      (entry.status === "pending_approval" || entry.status === "approved")
-    ) {
       continue;
     }
     const matched =
@@ -187,7 +164,6 @@ function dailyNotionalFromLedger(input: {
   openOrders: BrokerOrder[];
   excludeClientOrderId?: string;
   now?: Date;
-  countPendingApprovals?: boolean;
 }): number {
   const today = input.now ? nyTradeDate(input.now) : null;
   const seen = new Set<string>();
@@ -199,16 +175,7 @@ function dailyNotionalFromLedger(input: {
     if (entry.intentType === "close_position" || entry.intentType === "liquidate") {
       continue;
     }
-    if (!DAILY_NOTIONAL_STATUSES.has(entry.status)) {
-      continue;
-    }
-    if (
-      input.countPendingApprovals === false &&
-      (entry.status === "pending_approval" || entry.status === "approved")
-    ) {
-      continue;
-    }
-    if (today && nyTradeDate(entry.createdAt) !== today) {
+    if (!countsTowardDailyNotional(entry, today)) {
       continue;
     }
     const qty = Math.abs(entry.qty);
@@ -244,7 +211,6 @@ export async function buildServerRiskInputs(input: {
   ledger: OrderLedger;
   budget: number;
   now: Date;
-  countPendingApprovals?: boolean;
 }): Promise<{ intent: OrderIntent; context: RiskContext }> {
   const quote = await input.adapter.getQuote(input.request.symbol);
   if (
@@ -306,9 +272,6 @@ export async function buildServerRiskInputs(input: {
     openOrders,
     excludeClientOrderId: input.request.idempotencyKey,
     now: input.now,
-    ...(input.countPendingApprovals === undefined
-      ? {}
-      : { countPendingApprovals: input.countPendingApprovals }),
   });
   const notional = 100 * Number(strike ?? 0);
   const intent: OrderIntent = {
@@ -343,6 +306,26 @@ export async function buildServerRiskInputs(input: {
     liveOptIn: false,
   };
   return { intent, context };
+}
+
+export function countsTowardDailyNotional(
+  entry: LedgerEntry,
+  today: string | null,
+): boolean {
+  if (TERMINAL_NON_FILLED.has(entry.status)) {
+    return false;
+  }
+  if (entry.status === "filled") {
+    if (!today) {
+      return true;
+    }
+    const createdToday = nyTradeDate(entry.createdAt) === today;
+    const filledToday = entry.filledAt
+      ? nyTradeDate(entry.filledAt) === today
+      : true;
+    return createdToday || filledToday;
+  }
+  return true;
 }
 
 function underlyingOf(symbol: string): string {

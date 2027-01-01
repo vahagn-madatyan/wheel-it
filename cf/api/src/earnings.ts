@@ -1,3 +1,5 @@
+import { nyTradeDate } from "./calendar/market";
+
 export interface EarningsProvider {
   lookup(underlying: string): Promise<string | null>;
 }
@@ -26,15 +28,8 @@ export class FinnhubEarningsProvider implements EarningsProvider {
     if (!this.apiKey) {
       return null;
     }
-    const nyDate = (moment: Date) =>
-      new Intl.DateTimeFormat("en-CA", {
-        timeZone: "America/New_York",
-        year: "numeric",
-        month: "2-digit",
-        day: "2-digit",
-      }).format(moment);
-    const from = nyDate(new Date());
-    const to = nyDate(new Date(Date.now() + 60 * 86_400_000));
+    const from = nyTradeDate(new Date());
+    const to = nyTradeDate(new Date(Date.now() + 60 * 86_400_000));
     const url = `${this.baseUrl}/calendar/earnings?from=${from}&to=${to}&symbol=${encodeURIComponent(underlying)}&token=${encodeURIComponent(this.apiKey)}`;
     const response = await fetch(url);
     if (!response.ok) {
