@@ -45,6 +45,7 @@ describe("Alpaca OAuth", () => {
     );
     expect(callback.status).toBe(302);
     expect(callback.headers.get("Location") ?? "").toContain("/settings?oauth=connected");
+    expect(callback.headers.get("Location") ?? "").not.toContain("oauth-access-token-value");
     const body = await callback.text();
     expect(body).not.toContain("oauth-access-token-value");
     vi.unstubAllGlobals();

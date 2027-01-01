@@ -45,14 +45,15 @@ export class FinnhubEarningsSource implements EarningsCalendarSource {
     const row = (body.earningsCalendar ?? []).find(
       (item) => (item.symbol ?? "").toUpperCase() === ticker,
     );
-    const result = row?.date
-      ? {
-          date: row.date,
-          daysAway: Math.round(
-            (Date.parse(`${row.date}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000,
-          ),
-        }
-      : { date: "", daysAway: 999 };
+    if (!row?.date) {
+      return null;
+    }
+    const result = {
+      date: row.date,
+      daysAway: Math.round(
+        (Date.parse(`${row.date}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000,
+      ),
+    };
     await this.cache.set(
       cacheKey,
       JSON.stringify(result),

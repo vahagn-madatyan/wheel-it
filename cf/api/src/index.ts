@@ -177,6 +177,7 @@ async function route(
     return json({
       alpaca_oauth: env.WHEEL_ALPACA_OAUTH_ENABLED === "1",
       paper_only: true,
+      dev_user_switch: env.ENVIRONMENT === "local" || env.ENVIRONMENT === "test",
     });
   }
 
@@ -1104,6 +1105,9 @@ async function handleOauthCallback(
   env: Env,
   url: URL,
 ): Promise<Response> {
+  if (env.WHEEL_ALPACA_OAUTH_ENABLED !== "1") {
+    return errorResponse("oauth_not_configured", "oauth client is not configured", 500);
+  }
   // Callback is reached from Alpaca; identify the user from stored state.
   const state = url.searchParams.get("state") ?? "";
   const code = url.searchParams.get("code") ?? "";

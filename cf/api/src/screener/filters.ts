@@ -24,61 +24,50 @@ export function passesMetricFilters(
   )
     return false;
 
-  // Market cap filter
-  if (stock.marketCap > 0) {
-    const capB = stock.marketCap / 1e9;
-    if (capB < filters.minMktCap || capB > filters.maxMktCap) return false;
-  }
+  // Market cap filter — missing cap fails closed
+  if (!(stock.marketCap > 0)) return false;
+  const capB = stock.marketCap / 1e9;
+  if (capB < filters.minMktCap || capB > filters.maxMktCap) return false;
 
-  // Volume filter (avgVolume is in millions)
-  if (stock.avgVolume > 0 && stock.avgVolume < filters.minVolume) return false;
+  // Volume filter (avgVolume is in millions) — missing volume fails closed
+  if (!(stock.avgVolume > 0) || stock.avgVolume < filters.minVolume) return false;
 
-  // P/E filter
-  if (stock.pe !== null && stock.pe > 0 && stock.pe > filters.maxPE)
-    return false;
+  // P/E filter — missing P/E fails closed
+  if (stock.pe == null || stock.pe <= 0 || stock.pe > filters.maxPE) return false;
 
   // D/E filter
-  if (
-    filters.maxDebtEquity !== undefined &&
-    stock.debtToEquity !== null &&
-    stock.debtToEquity > filters.maxDebtEquity
-  )
-    return false;
+  if (filters.maxDebtEquity !== undefined) {
+    if (stock.debtToEquity == null || stock.debtToEquity > filters.maxDebtEquity) {
+      return false;
+    }
+  }
 
   // Net Margin filter
-  if (
-    filters.minNetMargin !== undefined &&
-    stock.netMargin !== null &&
-    stock.netMargin < filters.minNetMargin
-  )
-    return false;
+  if (filters.minNetMargin !== undefined) {
+    if (stock.netMargin == null || stock.netMargin < filters.minNetMargin) return false;
+  }
 
   // Sales Growth filter
-  if (
-    filters.minSalesGrowth !== undefined &&
-    stock.revenueGrowth !== null &&
-    stock.revenueGrowth < filters.minSalesGrowth
-  )
-    return false;
+  if (filters.minSalesGrowth !== undefined) {
+    if (stock.revenueGrowth == null || stock.revenueGrowth < filters.minSalesGrowth) {
+      return false;
+    }
+  }
 
   // ROE filter
-  if (
-    filters.minROE !== undefined &&
-    stock.roe !== null &&
-    stock.roe < filters.minROE
-  )
-    return false;
+  if (filters.minROE !== undefined) {
+    if (stock.roe == null || stock.roe < filters.minROE) return false;
+  }
 
   // Dividend filter
   if (filters.requireDividends && stock.dividendYield <= 0) return false;
 
-  // 200 SMA filter
-  if (
-    filters.aboveSMA200 &&
-    stock.twoHundredDayAvg > 0 &&
-    stock.price < stock.twoHundredDayAvg
-  )
-    return false;
+  // 200 SMA filter — missing SMA fails closed
+  if (filters.aboveSMA200) {
+    if (!(stock.twoHundredDayAvg > 0) || stock.price < stock.twoHundredDayAvg) {
+      return false;
+    }
+  }
 
   return true;
 }
@@ -104,49 +93,40 @@ export function filterStocks(
   const enriched: StockResult[] = [];
 
   for (const stock of candidates) {
-    // Market cap filter
-    if (stock.marketCap > 0) {
-      const capB = stock.marketCap / 1e9;
-      if (capB < filters.minMktCap || capB > filters.maxMktCap) continue;
-    }
+    // Market cap filter — missing cap fails closed
+    if (!(stock.marketCap > 0)) continue;
+    const capB = stock.marketCap / 1e9;
+    if (capB < filters.minMktCap || capB > filters.maxMktCap) continue;
 
-    // Volume filter (avgVolume is in millions)
-    if (stock.avgVolume > 0 && stock.avgVolume < filters.minVolume) continue;
+    // Volume filter (avgVolume is in millions) — missing volume fails closed
+    if (!(stock.avgVolume > 0) || stock.avgVolume < filters.minVolume) continue;
 
-    // P/E filter
-    if (stock.pe !== null && stock.pe > 0 && stock.pe > filters.maxPE) continue;
+    // P/E filter — missing P/E fails closed
+    if (stock.pe == null || stock.pe <= 0 || stock.pe > filters.maxPE) continue;
 
     // D/E filter — undefined means "don't filter" (replaces vanilla !isNaN)
-    if (
-      filters.maxDebtEquity !== undefined &&
-      stock.debtToEquity !== null &&
-      stock.debtToEquity > filters.maxDebtEquity
-    )
-      continue;
+    if (filters.maxDebtEquity !== undefined) {
+      if (stock.debtToEquity == null || stock.debtToEquity > filters.maxDebtEquity) {
+        continue;
+      }
+    }
 
     // Net Margin filter
-    if (
-      filters.minNetMargin !== undefined &&
-      stock.netMargin !== null &&
-      stock.netMargin < filters.minNetMargin
-    )
-      continue;
+    if (filters.minNetMargin !== undefined) {
+      if (stock.netMargin == null || stock.netMargin < filters.minNetMargin) continue;
+    }
 
     // Sales Growth filter (revenueGrowth is quarterly YoY %)
-    if (
-      filters.minSalesGrowth !== undefined &&
-      stock.revenueGrowth !== null &&
-      stock.revenueGrowth < filters.minSalesGrowth
-    )
-      continue;
+    if (filters.minSalesGrowth !== undefined) {
+      if (stock.revenueGrowth == null || stock.revenueGrowth < filters.minSalesGrowth) {
+        continue;
+      }
+    }
 
     // ROE filter
-    if (
-      filters.minROE !== undefined &&
-      stock.roe !== null &&
-      stock.roe < filters.minROE
-    )
-      continue;
+    if (filters.minROE !== undefined) {
+      if (stock.roe == null || stock.roe < filters.minROE) continue;
+    }
 
     // Sector exclusion filter
     if (
@@ -165,23 +145,23 @@ export function filterStocks(
     // Dividend filter
     if (filters.requireDividends && enrichedStock.dividendYield <= 0) continue;
 
-    // 200 SMA filter
-    if (
-      filters.aboveSMA200 &&
-      enrichedStock.twoHundredDayAvg > 0 &&
-      enrichedStock.price < enrichedStock.twoHundredDayAvg
-    )
-      continue;
+    // 200 SMA filter — missing SMA fails closed
+    if (filters.aboveSMA200) {
+      if (
+        !(enrichedStock.twoHundredDayAvg > 0) ||
+        enrichedStock.price < enrichedStock.twoHundredDayAvg
+      )
+        continue;
+    }
 
-    // Earnings proximity filter
-    if (
-      filters.excludeEarnings &&
-      enrichedStock.earningsDays !== null &&
-      enrichedStock.earningsDays !== undefined &&
-      enrichedStock.earningsDays <= 14 &&
-      enrichedStock.earningsDays >= 0
-    )
-      continue;
+    // Earnings proximity filter — missing earnings fails closed
+    if (filters.excludeEarnings) {
+      if (
+        enrichedStock.earningsDays == null ||
+        (enrichedStock.earningsDays <= 14 && enrichedStock.earningsDays >= 0)
+      )
+        continue;
+    }
 
     // IV rank filter
     if (

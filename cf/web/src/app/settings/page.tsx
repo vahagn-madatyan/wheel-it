@@ -189,12 +189,20 @@ export default function SettingsPage() {
           </div>
         )}
       </Card>
-      <Card>
+      <Card data-testid="finnhub-card" className="scroll-mb-[calc(7rem+env(safe-area-inset-bottom,0px))]">
         <h2 className="font-medium">Finnhub</h2>
         {finnhubStored && <p className="mt-2 text-sm">api_key: ••••••••</p>}
         <form className="mt-3 space-y-3" onSubmit={saveFinnhub}>
-          <Input placeholder="Finnhub API key" type="password" value={finnhubKey} onChange={(e) => setFinnhubKey(e.target.value)} />
-          <Button type="submit" variant="secondary">Store Finnhub key</Button>
+          <Input
+            data-testid="finnhub-key"
+            placeholder="Finnhub API key"
+            type="password"
+            value={finnhubKey}
+            onChange={(e) => setFinnhubKey(e.target.value)}
+          />
+          <Button data-testid="finnhub-store" type="submit" variant="secondary">
+            Store Finnhub key
+          </Button>
         </form>
       </Card>
       <Card>

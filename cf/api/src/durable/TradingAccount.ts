@@ -28,7 +28,7 @@ import {
 } from "../proposals";
 import { DEFAULT_RISK_CONFIG, type RiskConfig } from "../risk/config";
 import { assertPaperOnlyBoot } from "../paperOnly";
-import { parseContract, updateWheelState } from "../wheel/state";
+import { capitalAtRisk, updateWheelState } from "../wheel/state";
 
 interface AccountMeta {
   userId: string;
@@ -224,24 +224,38 @@ export class TradingAccount extends DurableObject<Env> {
     if (!meta) {
       throw new Error("account not initialized");
     }
-    const token = await this.loadOauthToken(meta.userId);
-    if (!token) {
+    const oauthToken = await this.loadStoredKey(meta.userId, "alpaca", "oauth_token");
+    const apiKey = await this.loadStoredKey(meta.userId, "alpaca", "api_key");
+    const secretKey = await this.loadStoredKey(meta.userId, "alpaca", "secret_key");
+    const auth = oauthToken
+      ? { oauthToken }
+      : apiKey && secretKey
+        ? { apiKey, secretKey }
+        : null;
+    if (!auth) {
       throw new MissingRiskSource("broker token missing; fail closed");
     }
-    this.adapter = new AlpacaBrokerAdapter(
-      { oauthToken: token },
-      { paper: true, urlOverride: this.env.ALPACA_TRADING_BASE_URL },
+    this.adapter = new AlpacaBrokerAdapter(auth, {
+      paper: true,
+      urlOverride: this.env.ALPACA_TRADING_BASE_URL,
+    });
+    const finnhubKey = await this.loadStoredKey(meta.userId, "finnhub", "api_key");
+    this.earnings = new FinnhubEarningsProvider(
+      this.env.FINNHUB_API_KEY || finnhubKey || undefined,
     );
-    this.earnings = new FinnhubEarningsProvider(this.env.FINNHUB_API_KEY);
     const gateway = this.requireGateway();
     gateway.adapter = this.adapter;
   }
 
-  private async loadOauthToken(userId: string): Promise<string | null> {
+  private async loadStoredKey(
+    userId: string,
+    provider: string,
+    keyName: string,
+  ): Promise<string | null> {
     const row = await this.env.DB.prepare(
-      "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = 'alpaca' AND key_name = 'oauth_token'",
+      "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = ? AND key_name = ?",
     )
-      .bind(userId)
+      .bind(userId, provider, keyName)
       .first<{
         encrypted_value: string;
         encrypted_dek: string;
@@ -802,19 +816,11 @@ export class TradingAccount extends DurableObject<Env> {
     }
     const account = await this.requireGateway().adapter.getAccount();
     const positions = await this.requireGateway().adapter.getPositions();
-    const capitalAtRisk = positions.reduce((sum, pos) => {
-      try {
-        const strike = parseContract(pos.symbol).strike;
-        return sum + 100 * strike * Math.abs(Number(pos.qty));
-      } catch {
-        return sum + Math.abs(Number(pos.qty)) * Number(pos.avgEntryPrice);
-      }
-    }, 0);
     return {
       buyingPower: account.buyingPower,
       cash: account.cash,
       equity: account.equity,
-      capitalAtRisk,
+      capitalAtRisk: capitalAtRisk(positions),
       budget: requireBudget(meta.budget),
     };
   }

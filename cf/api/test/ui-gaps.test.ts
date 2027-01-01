@@ -10,6 +10,56 @@ function headers(userId: string, extra: Record<string, string> = {}): HeadersIni
 }
 
 describe("UI API gaps", () => {
+  it("keeps /api/me and budget isolated between users", async () => {
+    const aliceMe = await SELF.fetch("https://example.com/api/me", {
+      headers: authHeaders("alice-iso@example.com"),
+    });
+    const bobMe = await SELF.fetch("https://example.com/api/me", {
+      headers: authHeaders("bob-iso@example.com"),
+    });
+    expect(((await aliceMe.json()) as { user_id: string }).user_id).toBe(
+      "alice-iso@example.com",
+    );
+    expect(((await bobMe.json()) as { user_id: string }).user_id).toBe(
+      "bob-iso@example.com",
+    );
+
+    const bobBudget = await SELF.fetch("https://example.com/api/account/budget", {
+      method: "POST",
+      headers: authHeaders("bob-iso@example.com"),
+      body: JSON.stringify({ confirmed: true, budget: 25000 }),
+    });
+    expect(bobBudget.status).toBe(200);
+    const bobOwned = (await bobBudget.json()) as { account_id: string; budget: number };
+    expect(bobOwned.budget).toBe(25000);
+
+    const stolenGet = await SELF.fetch(
+      `https://example.com/api/account/budget?account_id=${bobOwned.account_id}`,
+      { headers: authHeaders("alice-iso@example.com") },
+    );
+    expect(stolenGet.status).toBe(404);
+
+    const stolenPost = await SELF.fetch(
+      `https://example.com/api/account/budget?account_id=${bobOwned.account_id}`,
+      {
+        method: "POST",
+        headers: authHeaders("alice-iso@example.com"),
+        body: JSON.stringify({
+          confirmed: true,
+          budget: 1,
+          account_id: bobOwned.account_id,
+        }),
+      },
+    );
+    expect(stolenPost.status).toBe(404);
+
+    const bobRead = await SELF.fetch("https://example.com/api/account/budget", {
+      headers: authHeaders("bob-iso@example.com"),
+    });
+    const bobBody = (await bobRead.json()) as { budget: number };
+    expect(bobBody.budget).toBe(25000);
+  });
+
   it("returns the Access subject email from GET /api/me", async () => {
     const response = await SELF.fetch("https://example.com/api/me", {
       headers: authHeaders("me-user@example.com"),
@@ -49,6 +99,18 @@ describe("UI API gaps", () => {
       headers: {
         ...authHeaders("csrf-user"),
         Origin: "https://evil.example",
+      },
+      body: JSON.stringify({ confirmed: true, budget: 10000 }),
+    });
+    expect(response.status).toBe(403);
+  });
+
+  it("rejects mutating requests that omit Origin", async () => {
+    const response = await SELF.fetch("https://example.com/api/account/budget", {
+      method: "POST",
+      headers: {
+        "X-Wheel-Dev-User": "csrf-missing",
+        "Content-Type": "application/json",
       },
       body: JSON.stringify({ confirmed: true, budget: 10000 }),
     });
@@ -130,6 +192,29 @@ describe("UI API gaps", () => {
     };
     expect(body.accounts[0]?.kill_switch).toBe(true);
     expect(body.accounts[0]?.reason).toBe("owner halt");
+  });
+
+  it("cancels open orders when the kill switch trips", async () => {
+    const queued = await SELF.fetch("https://example.com/api/proposals", {
+      method: "POST",
+      headers: headers("kill-cancel"),
+      body: JSON.stringify({ underlying: "AAPL", choice: "sell_put" }),
+    });
+    expect(queued.status).toBe(200);
+    const queuedBody = (await queued.json()) as { approval_id: string };
+    const approved = await SELF.fetch(
+      `https://example.com/api/approvals/${queuedBody.approval_id}/approve`,
+      { method: "POST", headers: headers("kill-cancel") },
+    );
+    expect(approved.status).toBe(200);
+    const tripped = await SELF.fetch("https://example.com/api/kill-switch", {
+      method: "POST",
+      headers: headers("kill-cancel"),
+      body: JSON.stringify({ tripped: true, reason: "owner halt" }),
+    });
+    expect(tripped.status).toBe(200);
+    const body = (await tripped.json()) as { canceled: string[] };
+    expect(body.canceled.length).toBeGreaterThan(0);
   });
 
   it("keeps every position on an underlying in wheel_state", async () => {

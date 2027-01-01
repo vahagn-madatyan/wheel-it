@@ -170,6 +170,61 @@ describe("free-tier screener sources", () => {
     await expect(limited.getEarnings("F")).rejects.toThrow(/Finnhub rate limit/);
   });
 
+  it("returns null when Finnhub has no earnings row so the screen can fail closed", async () => {
+    const source = new FinnhubEarningsSource(
+      "FINN",
+      new MemoryMarketCache(),
+      async () => jsonResponse({ earningsCalendar: [] }),
+      () => NOW,
+    );
+    await expect(source.getEarnings("F")).resolves.toBeNull();
+    const market = new CompositeScreenMarket(
+      {
+        getStock: async () => ({
+          symbol: "F",
+          name: "Ford",
+          price: 11.8,
+          prevClose: 11.7,
+          dayChange: 0.1,
+          dayHigh: 12,
+          dayLow: 11.5,
+          marketCap: 4.7e10,
+          pe: 12,
+          forwardPE: 11,
+          beta: 1.4,
+          dividendYield: 5,
+          avgVolume: 90,
+          avgVolume3M: 80,
+          twoHundredDayAvg: 11,
+          fiftyTwoWeekHigh: 14,
+          fiftyTwoWeekLow: 9,
+          fiftyTwoWeekHighDate: "2026-11-01",
+          fiftyTwoWeekLowDate: "2026-04-01",
+          roe: 12,
+          revenueGrowth: 4,
+          netMargin: 8,
+          currentRatio: 1.2,
+          debtToEquity: 0.8,
+          source: "test",
+        }),
+      },
+      {
+        getExpirations: async () => ["2026-07-17"],
+        getChainQuotes: async () => [],
+      },
+      source,
+    );
+    await expect(
+      runPutScreen({
+        symbols: ["F"],
+        preset: "moderate",
+        buyingPower: 20000,
+        market,
+        now: NOW,
+      }),
+    ).rejects.toThrow(/earnings missing for F/);
+  });
+
   it("fails the put screen closed when a source cannot supply a quote", async () => {
     const market = new CompositeScreenMarket(
       { getStock: async () => null },

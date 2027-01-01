@@ -105,16 +105,14 @@ export class D1MassiveRateLimiter implements RateLimiter {
       .prepare("DELETE FROM massive_request_log WHERE requested_at <= ?")
       .bind(cutoff)
       .run();
-    const row = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM massive_request_log")
-      .first<{ n: number }>();
-    if (Number(row?.n ?? 0) >= this.limit) {
-      return false;
-    }
-    await this.db
-      .prepare("INSERT INTO massive_request_log (requested_at) VALUES (?)")
-      .bind(now.toISOString())
+    const inserted = await this.db
+      .prepare(
+        `INSERT INTO massive_request_log (requested_at)
+         SELECT ?
+         WHERE (SELECT COUNT(*) FROM massive_request_log) < ?`,
+      )
+      .bind(now.toISOString(), this.limit)
       .run();
-    return true;
+    return Number(inserted.meta?.changes ?? 0) > 0;
   }
 }

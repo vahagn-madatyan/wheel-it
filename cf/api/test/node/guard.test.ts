@@ -50,6 +50,8 @@ describe("production wiring and broker bypass", () => {
     expect(durable).toContain("submitApproved");
     expect(durable).toContain("submitApprovedOrder");
     expect(durable).toContain("oauth_token");
+    expect(durable).toContain("api_key");
+    expect(durable).toContain("secret_key");
     expect(durable).not.toContain('apiKey: "unused"');
   });
 
@@ -115,6 +117,11 @@ describe("production wiring and broker bypass", () => {
     expect(massive).not.toContain("/v3/snapshot/options");
     expect(options).toContain("feed=indicative");
     expect(options).not.toContain("/v3/snapshot/options");
+    const callback = index.slice(
+      index.indexOf("async function handleOauthCallback"),
+      index.indexOf("async function handleMe"),
+    );
+    expect(callback).toContain("WHEEL_ALPACA_OAUTH_ENABLED");
   });
 
   it("does not hardcode account balances", () => {

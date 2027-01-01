@@ -9,7 +9,13 @@ export function rejectCrossOriginMutation(
   }
   const origin = request.headers.get("Origin");
   if (!origin) {
-    return null;
+    return new Response(
+      JSON.stringify({
+        code: "forbidden",
+        error: "cross-origin request rejected",
+      }),
+      { status: 403, headers: { "Content-Type": "application/json" } },
+    );
   }
   const requestOrigin = new URL(request.url).origin;
   const allowed = new Set(originAliases(requestOrigin));

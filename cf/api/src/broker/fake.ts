@@ -190,6 +190,9 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       return;
     }
     if (userId === "alice" || userId === "alice@local.test") {
+      // Seeded paper holdings: 100 AAPL at 172.50 plus one MSFT 380 put.
+      // Display capital at risk is 100*172.50 + 100*380 = 55,250, above the
+      // suggested $10,000 budget, so the dashboard can warn on local demo data.
       this.positions = [
         {
           symbol: "AAPL",

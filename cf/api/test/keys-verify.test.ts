@@ -110,5 +110,6 @@ describe("Alpaca paper key verify", () => {
     const body = (await features.json()) as { alpaca_oauth: boolean; paper_only: boolean };
     expect(body.paper_only).toBe(true);
     expect(typeof body.alpaca_oauth).toBe("boolean");
+    expect(JSON.stringify(body)).not.toMatch(/@/);
   });
 });

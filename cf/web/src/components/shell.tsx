@@ -35,6 +35,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [user, setUser] = useState("alice");
   const [email, setEmail] = useState<string | null>(null);
+  const [devSwitch, setDevSwitch] = useState(false);
 
   useEffect(() => {
     const stored = window.localStorage.getItem("wheel-theme");
@@ -57,6 +58,9 @@ export function Shell({ children }: { children: React.ReactNode }) {
     apiJson<{ email: string | null }>("/api/me")
       .then((data) => setEmail(data.email))
       .catch(() => setEmail(null));
+    apiJson<{ dev_user_switch?: boolean }>("/api/features")
+      .then((data) => setDevSwitch(Boolean(data.dev_user_switch)))
+      .catch(() => setDevSwitch(false));
   }, [user]);
 
   function toggleTheme() {
@@ -112,15 +116,17 @@ export function Shell({ children }: { children: React.ReactNode }) {
               <div className="text-xs text-muted-foreground">{email || user}</div>
             </div>
             <div className="flex items-center gap-2">
-              <select
-                data-testid="user-switch"
-                className="rounded-lg border border-input bg-background px-2 text-sm"
-                value={user}
-                onChange={(event) => switchUser(event.target.value)}
-              >
-                <option value="alice">alice</option>
-                <option value="bob">bob</option>
-              </select>
+              {devSwitch && (
+                <select
+                  data-testid="user-switch"
+                  className="h-11 rounded-lg border border-input bg-background px-2 text-sm"
+                  value={user}
+                  onChange={(event) => switchUser(event.target.value)}
+                >
+                  <option value="alice">alice</option>
+                  <option value="bob">bob</option>
+                </select>
+              )}
               <button
                 type="button"
                 data-testid="theme-toggle"
@@ -132,10 +138,15 @@ export function Shell({ children }: { children: React.ReactNode }) {
               </button>
             </div>
           </header>
-          <main className="flex-1 p-4 pb-24 md:pb-6">{children}</main>
+          <main className="flex-1 p-4 pb-[calc(7rem+env(safe-area-inset-bottom,0px))] md:pb-6">
+            {children}
+          </main>
         </div>
       </div>
-      <nav className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-border bg-card md:hidden">
+      <nav
+        data-testid="mobile-tab-bar"
+        className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-7 border-t border-border bg-card pb-[env(safe-area-inset-bottom,0px)] md:hidden"
+      >
         {NAV.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href;
@@ -144,7 +155,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
               key={item.href}
               href={item.href}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 py-2 text-[10px]",
+                "flex min-h-11 flex-col items-center justify-center gap-1 py-2 text-[11px]",
                 active ? "text-primary" : "text-muted-foreground",
               )}
             >

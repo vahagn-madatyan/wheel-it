@@ -101,10 +101,10 @@ describe('filterStocks', () => {
     expect(result.length).toBe(0);
   });
 
-  it('passes stocks with marketCap=0 (no data) — skip marketCap filter', () => {
+  it('fails closed when marketCap is missing', () => {
     const stock = makeStock({ marketCap: 0 });
     const result = filterStocks([stock], makeFilters({ minMktCap: 1 }));
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
   });
 
   it('filters by volume', () => {
@@ -114,10 +114,10 @@ describe('filterStocks', () => {
     expect(result.length).toBe(0);
   });
 
-  it('passes stocks with avgVolume=0 — skip volume filter', () => {
+  it('fails closed when avgVolume is missing', () => {
     const stock = makeStock({ avgVolume: 0 });
     const result = filterStocks([stock], makeFilters({ minVolume: 5 }));
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
   });
 
   it('filters by PE', () => {
@@ -127,16 +127,34 @@ describe('filterStocks', () => {
     expect(result.length).toBe(0);
   });
 
-  it('passes stocks with null PE — skip PE filter', () => {
+  it('fails closed when PE is missing', () => {
     const stock = makeStock({ pe: null });
     const result = filterStocks([stock], makeFilters({ maxPE: 20 }));
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
   });
 
-  it('passes stocks with PE=0 — skip PE filter (vanilla: pe > 0 guard)', () => {
+  it('fails closed when PE is 0', () => {
     const stock = makeStock({ pe: 0 });
     const result = filterStocks([stock], makeFilters({ maxPE: 20 }));
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
+  });
+
+  it('fails closed when a configured fundamental field is null', () => {
+    expect(
+      filterStocks([makeStock({ roe: null })], makeFilters({ minROE: 0 })).length,
+    ).toBe(0);
+    expect(
+      filterStocks(
+        [makeStock({ netMargin: null })],
+        makeFilters({ minNetMargin: 0 }),
+      ).length,
+    ).toBe(0);
+    expect(
+      filterStocks(
+        [makeStock({ debtToEquity: null })],
+        makeFilters({ maxDebtEquity: 1.5 }),
+      ).length,
+    ).toBe(0);
   });
 
   it('filters by D/E when maxDebtEquity is defined', () => {
@@ -241,10 +259,10 @@ describe('filterStocks', () => {
     expect(result.length).toBe(0);
   });
 
-  it('skips SMA200 filter when twoHundredDayAvg is 0', () => {
+  it('fails closed when SMA200 is missing', () => {
     const stock = makeStock({ price: 45, twoHundredDayAvg: 0 });
     const result = filterStocks([stock], makeFilters({ aboveSMA200: true }));
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
   });
 
   it('filters by earnings proximity', () => {
@@ -269,13 +287,13 @@ describe('filterStocks', () => {
     expect(result.length).toBe(1);
   });
 
-  it('passes when no earnings data (earningsDays is null)', () => {
+  it('fails closed when earnings data is missing', () => {
     const stock = makeStock();
     const result = filterStocks(
       [stock],
       makeFilters({ excludeEarnings: true }),
     );
-    expect(result.length).toBe(1);
+    expect(result.length).toBe(0);
   });
 
   it('filters by IV rank range', () => {

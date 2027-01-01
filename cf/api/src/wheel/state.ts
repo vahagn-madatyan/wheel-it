@@ -21,6 +21,24 @@ export function parseQty(qty: number | string): number {
   return Number(qty);
 }
 
+export function capitalAtRisk(
+  positions: Array<{
+    symbol: string;
+    qty: number | string;
+    avgEntryPrice?: number | null;
+  }>,
+): number {
+  return positions.reduce((sum, pos) => {
+    const qty = Math.abs(parseQty(pos.qty));
+    try {
+      return sum + 100 * parseContract(pos.symbol).strike * qty;
+    } catch {
+      const price = Number(pos.avgEntryPrice ?? 0);
+      return sum + qty * (Number.isFinite(price) ? price : 0);
+    }
+  }, 0);
+}
+
 export function parseContract(symbol: string): {
   underlying: string;
   right: string;

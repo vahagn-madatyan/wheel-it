@@ -42,11 +42,24 @@ export default function DashboardPage() {
     ["Capital at risk", money(account?.capital_at_risk)],
     ["Budget", account?.budget_confirmed ? money(account.budget) : "Confirm in Settings"],
   ];
+  const overBudget =
+    Boolean(account?.budget_confirmed) &&
+    account?.budget != null &&
+    Number(account.capital_at_risk) > Number(account.budget);
 
   return (
     <div className="space-y-4" data-testid="dashboard">
       <h1 className="text-2xl font-semibold">Dashboard</h1>
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {overBudget && (
+        <p
+          data-testid="exposure-warning"
+          className="rounded-lg border border-destructive bg-card p-3 text-sm text-destructive"
+        >
+          Capital at risk {money(account?.capital_at_risk)} is above the confirmed budget{" "}
+          {money(account?.budget)}. New orders still use the shared exposure check.
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         {kpis.map(([label, value]) => (
           <Card key={label}>

@@ -109,10 +109,27 @@ test("screenshots for every screen, viewport, and theme", async ({ page }) => {
         await expect(page.getByTestId(screen.testId)).toBeVisible();
         if (screen.name === "dashboard") {
           await expect(page.getByText("$22,400.00").first()).toBeVisible();
+          await expect(page.getByTestId("exposure-warning")).toBeVisible();
         }
         if (screen.name === "settings") {
           await expect(page.getByTestId("budget-confirm")).toHaveText(/Update budget/);
           await expect(page.getByTestId("settings")).not.toContainText("null");
+        }
+        if (
+          screen.name === "settings" &&
+          viewport.name === "iphone15" &&
+          theme === "light"
+        ) {
+          const finnhub = page.getByTestId("finnhub-card");
+          await finnhub.evaluate((el) => el.scrollIntoView({ block: "end" }));
+          const card = await finnhub.boundingBox();
+          const tab = await page.getByTestId("mobile-tab-bar").boundingBox();
+          expect(card).toBeTruthy();
+          expect(tab).toBeTruthy();
+          expect(card!.y + card!.height).toBeLessThanOrEqual(tab!.y + 1);
+          await page.screenshot({
+            path: join(artifacts, "settings-finnhub-iphone.png"),
+          });
         }
         if (screen.name === "positions") {
           await expect(page.getByTestId("positions")).toContainText("AAPL");
