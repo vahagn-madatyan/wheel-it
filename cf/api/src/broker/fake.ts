@@ -30,6 +30,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   failStatusLookup = false;
   openOrdersDelayMs = 0;
 
+  now: () => Date = () => new Date();
+
   constructor(readonly paper = true) {}
 
   setPositions(positions: BrokerPosition[]): void {
@@ -149,8 +151,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       bid: 1.24,
       ask: 1.26,
       timestamp: this.staleQuote
-        ? new Date(Date.now() - 2 * 3600_000)
-        : new Date(),
+        ? new Date(this.now().getTime() - 2 * 3600_000)
+        : new Date(this.now().getTime() - 5_000),
       delta: -0.2,
     };
   }
@@ -173,6 +175,59 @@ export class FakeBrokerAdapter implements BrokerAdapter {
           order.status.toLowerCase(),
         ),
     );
+  }
+
+  async cancelOrder(brokerOrderId: string): Promise<void> {
+    for (const order of this.orders.values()) {
+      if (order.brokerOrderId === brokerOrderId) {
+        order.status = "canceled";
+      }
+    }
+  }
+
+  seedLocalPositions(userId: string): void {
+    if (this.positions.length > 0) {
+      return;
+    }
+    if (userId === "alice" || userId === "alice@local.test") {
+      this.positions = [
+        {
+          symbol: "AAPL",
+          qty: 100,
+          assetClass: "us_equity",
+          avgEntryPrice: 172.5,
+        },
+        {
+          symbol: "MSFT260717P00380000",
+          qty: -1,
+          assetClass: "us_option",
+          avgEntryPrice: 4.1,
+        },
+      ];
+      this.account = {
+        equity: 48_250,
+        lastEquity: 48_100,
+        cash: 22_400,
+        buyingPower: 22_400,
+      };
+      return;
+    }
+    if (userId === "bob" || userId === "bob@local.test") {
+      this.positions = [
+        {
+          symbol: "GOOG",
+          qty: 100,
+          assetClass: "us_equity",
+          avgEntryPrice: 161.2,
+        },
+      ];
+      this.account = {
+        equity: 31_800,
+        lastEquity: 31_650,
+        cash: 15_200,
+        buyingPower: 15_200,
+      };
+    }
   }
 
   async getAccount(): Promise<BrokerAccount> {

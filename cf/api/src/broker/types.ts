@@ -61,4 +61,5 @@ export interface BrokerAdapter {
   getAccount(): Promise<BrokerAccount>;
   listContracts(underlying: string, right: "P" | "C"): Promise<string[]>;
   getOpenOrders(): Promise<BrokerOrder[]>;
+  cancelOrder(brokerOrderId: string): Promise<void>;
 }

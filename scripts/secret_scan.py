@@ -19,6 +19,8 @@ SKIP_DIRS = {
     "venv",
     "node_modules",
     ".next",
+    ".open-next",
+    ".wrangler",
     "__pycache__",
     ".planning",
     "wheel_it.egg-info",

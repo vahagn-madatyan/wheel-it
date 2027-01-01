@@ -147,9 +147,14 @@ export async function listWheelProposals(
   const proposals: DerivedProposal[] = [];
   for (const underlying of underlyings) {
     const current = state[underlying];
+    const legs = current?.positions ?? [];
     try {
       if (!current) {
         proposals.push(await deriveProposal(adapter, underlying, "sell_put"));
+      } else if (legs.some((leg) => leg.type === "short_put" || leg.type === "short_call")) {
+        proposals.push(await deriveProposal(adapter, underlying, "close_position"));
+      } else if (legs.some((leg) => leg.type === "long_shares" && leg.qty >= 100)) {
+        proposals.push(await deriveProposal(adapter, underlying, "sell_call"));
       } else if (current.type === "long_shares") {
         proposals.push(await deriveProposal(adapter, underlying, "sell_call"));
       } else if (current.type === "short_put" || current.type === "short_call") {

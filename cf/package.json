@@ -3,12 +3,14 @@
   "private": true,
   "packageManager": "pnpm@10.33.4",
   "pnpm": {
-    "onlyBuiltDependencies": ["esbuild", "workerd"]
+    "onlyBuiltDependencies": ["esbuild", "workerd", "sharp"]
   },
   "scripts": {
     "lint": "pnpm -r lint",
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
-    "build": "pnpm -r build"
+    "build": "pnpm --filter @wheel-it/api build && pnpm --filter @wheel-it/web build:cloudflare",
+    "dev": "node ./scripts/dev.mjs",
+    "e2e": "pnpm --filter @wheel-it/web e2e"
   }
 }

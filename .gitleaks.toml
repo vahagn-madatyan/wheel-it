@@ -12,6 +12,10 @@ paths = [
   '''(^|/)\.planning/''',
   '''(^|/)apps/web/\.next/''',
   '''(^|/)apps/web/node_modules/''',
+  '''(^|/)cf/web/\.next/''',
+  '''(^|/)cf/web/\.open-next/''',
+  '''(^|/)cf/web/node_modules/''',
+  '''(^|/)cf/api/\.wrangler/''',
   '''(^|/)artifacts/''',
   '''(^|/)\.venv/''',
 ]

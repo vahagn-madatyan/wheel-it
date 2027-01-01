@@ -179,6 +179,15 @@ export class TradingAccount extends DurableObject<Env> {
       kills.tripAccount(meta.accountId, String(kill.reason ?? "account kill switch"));
     }
     this.adapter = this.buildAdapterForEnvironment();
+    if (
+      this.env.ENVIRONMENT === "local" &&
+      this.adapter instanceof FakeBrokerAdapter
+    ) {
+      const meta = this.readMeta();
+      if (meta) {
+        this.adapter.seedLocalPositions(meta.userId);
+      }
+    }
     this.gateway = new OrderGateway(this.adapter, {
       ledger,
       approvals,
@@ -200,7 +209,9 @@ export class TradingAccount extends DurableObject<Env> {
     assertNotLiveUrl(base);
     if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
       this.earnings = this.testEarnings;
-      return new FakeBrokerAdapter(true);
+      const fake = new FakeBrokerAdapter(true);
+      fake.now = () => this.clock();
+      return fake;
     }
     return new FailClosedBrokerAdapter();
   }
@@ -268,6 +279,13 @@ export class TradingAccount extends DurableObject<Env> {
       "INSERT OR REPLACE INTO meta (k, v) VALUES ('account', ?)",
       JSON.stringify({ ...meta, budget: requireBudget(meta.budget) }),
     );
+    if (
+      this.env.ENVIRONMENT === "local" &&
+      this.adapter instanceof FakeBrokerAdapter
+    ) {
+      this.adapter.now = () => this.clock();
+      this.adapter.seedLocalPositions(meta.userId);
+    }
   }
 
   async configureTestSources(flags: {
@@ -565,7 +583,7 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async rememberTestNow(nowIso: string): Promise<void> {
-    if (this.env.ENVIRONMENT === "test") {
+    if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
       this.testNowIso = nowIso;
     }
   }
@@ -575,7 +593,10 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   private clock(nowIso?: string): Date {
-    if (this.env.ENVIRONMENT === "test" && this.testNowIso) {
+    if (
+      (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") &&
+      this.testNowIso
+    ) {
       return new Date(this.testNowIso);
     }
     return nowIso ? new Date(nowIso) : new Date();
@@ -598,7 +619,7 @@ export class TradingAccount extends DurableObject<Env> {
       budget: requireBudget(meta.budget),
       now,
     });
-    if (this.env.ENVIRONMENT === "test") {
+    if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
       const adapter = this.adapter;
       if (!(adapter instanceof FakeBrokerAdapter && adapter.staleQuote)) {
         built.intent.quoteTimestamp = new Date(now.getTime() - 30_000);
@@ -991,13 +1012,43 @@ export class TradingAccount extends DurableObject<Env> {
     return results;
   }
 
-  async tripKillSwitch(reason: string): Promise<void> {
+  async tripKillSwitch(reason: string): Promise<{ canceled: string[]; cancelErrors: string[] }> {
     const meta = this.readMeta();
     if (!meta) {
       throw new Error("account not initialized");
     }
     this.requireGateway().killSwitches.tripAccount(meta.accountId, reason);
+    const canceled: string[] = [];
+    const cancelErrors: string[] = [];
+    try {
+      await this.ensureProductionAdapter();
+      const open = await this.requireGateway().adapter.getOpenOrders();
+      for (const order of open) {
+        try {
+          if (order.brokerOrderId) {
+            await this.requireGateway().adapter.cancelOrder(order.brokerOrderId);
+          }
+          const entry = this.requireGateway().ledger.get(meta.userId, order.clientOrderId);
+          if (
+            entry &&
+            ["submitted", "accepted", "partially_filled", "submitting"].includes(entry.status)
+          ) {
+            this.requireGateway().ledger.markStatus(
+              meta.userId,
+              entry.clientOrderId,
+              "canceled",
+            );
+          }
+          canceled.push(order.clientOrderId || order.brokerOrderId);
+        } catch (error) {
+          cancelErrors.push(error instanceof Error ? error.message : "cancel failed");
+        }
+      }
+    } catch (error) {
+      cancelErrors.push(error instanceof Error ? error.message : "open orders unavailable");
+    }
     await this.persist();
+    return { canceled, cancelErrors };
   }
 
   async clearKillSwitch(): Promise<void> {
@@ -1025,9 +1076,25 @@ export class TradingAccount extends DurableObject<Env> {
 
   async snapshot(userId: string): Promise<{
     orders: LedgerEntry[];
-    approvals: ReturnType<ApprovalStore["listForUser"]>;
+    approvals: Array<{
+      approvalId: string;
+      userId: string;
+      accountId: string;
+      clientOrderId: string;
+      createdAt: Date;
+      expiresAt: Date;
+      expiresAtIso: string;
+      status: string;
+      decidedAt?: Date | null;
+      autoApproved: boolean;
+      symbol: string | null;
+      intentType: string | null;
+      limitPrice: number | null;
+      reasons: string[];
+    }>;
     killSwitch: boolean;
     wheel: Record<string, unknown>;
+    positions: Awaited<ReturnType<BrokerAdapter["getPositions"]>>;
   }> {
     const meta = this.readMeta();
     if (!meta || meta.userId !== userId) {
@@ -1037,11 +1104,26 @@ export class TradingAccount extends DurableObject<Env> {
     const gateway = this.requireGateway();
     const positions = await gateway.adapter.getPositions();
     const wheel = updateWheelState(positions);
+    const orders = gateway.ledger.listForUser(userId);
+    const approvals = gateway.approvals.listForUser(userId).map((approval) => {
+      gateway.approvals.refresh(approval, this.clock());
+      const entry = orders.find((row) => row.clientOrderId === approval.clientOrderId);
+      return {
+        ...approval,
+        symbol: entry?.symbol ?? null,
+        intentType: entry?.intentType ?? null,
+        limitPrice: entry?.limitPrice ?? null,
+        expiresAt: approval.expiresAt,
+        expiresAtIso: approval.expiresAt.toISOString(),
+        reasons: entry?.rejectReasons ?? [],
+      };
+    });
     return {
-      orders: gateway.ledger.listForUser(userId),
-      approvals: gateway.approvals.listForUser(userId),
+      orders,
+      approvals,
       killSwitch: gateway.killSwitches.accountTripped(meta.accountId),
       wheel,
+      positions,
     };
   }
 

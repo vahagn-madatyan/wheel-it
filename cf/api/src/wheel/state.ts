@@ -4,6 +4,19 @@ export interface PositionLike {
   assetClass?: string;
 }
 
+export interface WheelLeg {
+  type: string;
+  symbol: string;
+  qty: number;
+}
+
+export interface WheelUnderlyingState {
+  type: string;
+  symbol: string;
+  qty: number;
+  positions: WheelLeg[];
+}
+
 export function parseQty(qty: number | string): number {
   return Number(qty);
 }
@@ -26,26 +39,54 @@ export function parseContract(symbol: string): {
   };
 }
 
+function classify(pos: PositionLike): { underlying: string; leg: WheelLeg } {
+  const qty = parseQty(pos.qty);
+  let underlying = pos.symbol;
+  let type = qty > 0 ? "long_shares" : "short_shares";
+  try {
+    const parsed = parseContract(pos.symbol);
+    underlying = parsed.underlying;
+    if (parsed.right === "P" && qty < 0) {
+      type = "short_put";
+    } else if (parsed.right === "C" && qty < 0) {
+      type = "short_call";
+    }
+  } catch {
+    // equity symbol
+  }
+  return { underlying, leg: { type, symbol: pos.symbol, qty } };
+}
+
+function primaryLeg(legs: WheelLeg[]): WheelLeg {
+  const shortCall = legs.find((leg) => leg.type === "short_call");
+  if (shortCall) return shortCall;
+  const shortPut = legs.find((leg) => leg.type === "short_put");
+  if (shortPut) return shortPut;
+  const shares = legs.find((leg) => leg.type === "long_shares");
+  if (shares) return shares;
+  return legs[0]!;
+}
+
 export function updateWheelState(
   positions: PositionLike[],
-): Record<string, { type: string; symbol: string; qty: number }> {
-  const state: Record<string, { type: string; symbol: string; qty: number }> = {};
+): Record<string, WheelUnderlyingState> {
+  const grouped = new Map<string, WheelLeg[]>();
   for (const pos of positions) {
-    const qty = parseQty(pos.qty);
-    let underlying = pos.symbol;
-    let type = qty > 0 ? "long_shares" : "short_shares";
-    try {
-      const parsed = parseContract(pos.symbol);
-      underlying = parsed.underlying;
-      if (parsed.right === "P" && qty < 0) {
-        type = "short_put";
-      } else if (parsed.right === "C" && qty < 0) {
-        type = "short_call";
-      }
-    } catch {
-      // equity symbol
-    }
-    state[underlying] = { type, symbol: pos.symbol, qty };
+    if (parseQty(pos.qty) === 0) continue;
+    const { underlying, leg } = classify(pos);
+    const list = grouped.get(underlying) ?? [];
+    list.push(leg);
+    grouped.set(underlying, list);
+  }
+  const state: Record<string, WheelUnderlyingState> = {};
+  for (const [underlying, legs] of grouped) {
+    const primary = primaryLeg(legs);
+    state[underlying] = {
+      type: primary.type,
+      symbol: primary.symbol,
+      qty: primary.qty,
+      positions: legs,
+    };
   }
   return state;
 }

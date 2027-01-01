@@ -3,5 +3,8 @@ node_modules/
 .dev.vars
 dist/
 .open-next/
+.next/
+playwright-report/
+test-results/
 coverage/
 *.tsbuildinfo

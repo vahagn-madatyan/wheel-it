@@ -27,6 +27,7 @@ export default defineConfig(async () => {
             ALPACA_TRADING_BASE_URL: "https://paper-api.alpaca.markets",
             AUTO_APPROVE_WITHIN_LIMITS: "0",
             LIMIT_PRICE_BOUND_BPS: "100",
+            WHEEL_ALPACA_OAUTH_ENABLED: "1",
             WHEEL_ACCESS_AUD: "wheel-it-test",
             WHEEL_ACCESS_TEAM_DOMAIN: "team.cloudflareaccess.com",
           },

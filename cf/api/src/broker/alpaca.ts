@@ -276,6 +276,16 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
     };
   }
 
+  async cancelOrder(brokerOrderId: string): Promise<void> {
+    const response = await fetch(
+      `${this.baseUrl}/v2/orders/${encodeURIComponent(brokerOrderId)}`,
+      { method: "DELETE", headers: this.headers() },
+    );
+    if (!response.ok && response.status !== 404) {
+      throw new Error(`broker cancel failed: ${response.status}`);
+    }
+  }
+
   async getAccount(): Promise<BrokerAccount> {
     const response = await fetch(`${this.baseUrl}/v2/account`, {
       headers: this.headers(),

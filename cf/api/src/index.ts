@@ -11,6 +11,13 @@ import {
 import { assertPaperOnlyBoot } from "./paperOnly";
 import { rejectClientAuthoredFields } from "./proposals";
 import { loadAlpacaCalendar } from "./calendar/market";
+import { installLocalCalendar } from "./calendar/local";
+import { rejectCrossOriginMutation } from "./http/origin";
+import { confirmAccountBudget } from "./db/users";
+import { FakeScreenMarket, AlpacaScreenMarket } from "./screener/market";
+import { PaperVerifyError, verifyAlpacaPaperKeys } from "./keys/verify";
+import { runCallScreen, runPutScreen, ScreenDataMissing } from "./screener/run";
+import { DEFAULT_RISK_CONFIG } from "./risk/config";
 import {
   buildAuthorizeUrl,
   configuredRedirectUri,
@@ -122,6 +129,14 @@ async function handleFetch(request: Request, env: Env): Promise<Response> {
       return responseForCaughtError(error);
     }
 
+    const originBlock = rejectCrossOriginMutation(
+      request,
+      env.WHEEL_PUBLIC_ORIGIN,
+    );
+    if (originBlock) {
+      return originBlock;
+    }
+
     if (url.pathname === "/api/health") {
       return json({ status: "ok" });
     }
@@ -151,7 +166,20 @@ async function route(
   url: URL,
   userId: string,
 ): Promise<Response> {
+  if (url.pathname === "/api/me" && request.method === "GET") {
+    return handleMe(env, userId);
+  }
+  if (url.pathname === "/api/features" && request.method === "GET") {
+    return json({
+      alpaca_oauth: env.WHEEL_ALPACA_OAUTH_ENABLED === "1",
+      paper_only: true,
+    });
+  }
+
   if (url.pathname === "/api/alpaca/oauth/start" && request.method === "GET") {
+    if (env.WHEEL_ALPACA_OAUTH_ENABLED !== "1") {
+      return errorResponse("oauth_not_configured", "oauth client is not configured", 500);
+    }
     return handleOauthStart(request, env, url, userId);
   }
 
@@ -211,6 +239,27 @@ async function route(
   if (url.pathname === "/api/account" && request.method === "GET") {
     return handleAccount(env, userId, url);
   }
+  if (url.pathname === "/api/account/budget" && request.method === "GET") {
+    return handleGetBudget(env, userId, url);
+  }
+  if (url.pathname === "/api/account/budget" && request.method === "POST") {
+    return handlePostBudget(request, env, userId);
+  }
+  if (url.pathname === "/api/risk-limits" && request.method === "GET") {
+    return json({
+      paper_only: true,
+      max_contracts_per_symbol: DEFAULT_RISK_CONFIG.maxContractsPerSymbol,
+      max_open_positions: DEFAULT_RISK_CONFIG.maxOpenPositions,
+      max_position_notional: DEFAULT_RISK_CONFIG.maxPositionNotional,
+      max_daily_notional: DEFAULT_RISK_CONFIG.maxDailyNotional,
+      put_delta_min: DEFAULT_RISK_CONFIG.putDeltaMin,
+      put_delta_max: DEFAULT_RISK_CONFIG.putDeltaMax,
+      call_delta_min: DEFAULT_RISK_CONFIG.callDeltaMin,
+      call_delta_max: DEFAULT_RISK_CONFIG.callDeltaMax,
+      approval_ttl_seconds: DEFAULT_RISK_CONFIG.approvalTtlSeconds,
+      quote_max_age_seconds: DEFAULT_RISK_CONFIG.quoteMaxAgeSeconds,
+    });
+  }
   return notFound();
 }
 
@@ -267,8 +316,12 @@ async function handleKeyStatus(env: Env, userId: string): Promise<Response> {
     "SELECT provider, key_name, is_paper FROM api_keys WHERE user_id = ?",
   )
     .bind(userId)
-    .all();
-  return json({ providers: rows.results ?? [] });
+    .all<{ provider: string; key_name: string; is_paper: number }>();
+  const providers = (rows.results ?? []).map((row) => ({
+    ...row,
+    masked: "••••••••",
+  }));
+  return json({ providers });
 }
 
 async function handleDeleteKey(
@@ -293,31 +346,54 @@ async function handleVerify(
   if (!VALID_PROVIDERS.has(provider)) {
     return errorResponse("invalid_request", "invalid provider", 422);
   }
-  const row = await env.DB.prepare(
-    "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = ? AND key_name = 'api_key'",
+  const rows = await env.DB.prepare(
+    "SELECT key_name, encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = ?",
   )
     .bind(userId, provider)
-    .first<{
+    .all<{
+      key_name: string;
       encrypted_value: string;
       encrypted_dek: string;
       nonce: string;
       dek_nonce: string;
     }>();
-  if (!row) {
+  const stored = rows.results ?? [];
+  if (stored.length === 0) {
     return json({ valid: false, error: "no keys stored", code: "not_found", request_id: currentRequestId() });
   }
   try {
-    await decryptSecret(
-      {
-        encryptedValue: b64ToBytes(row.encrypted_value),
-        encryptedDek: b64ToBytes(row.encrypted_dek),
-        nonce: b64ToBytes(row.nonce),
-        dekNonce: b64ToBytes(row.dek_nonce),
-      },
-      env.WHEEL_TOKEN_KEK,
-    );
+    const decrypted: Record<string, string> = {};
+    for (const row of stored) {
+      decrypted[row.key_name] = await decryptSecret(
+        {
+          encryptedValue: b64ToBytes(row.encrypted_value),
+          encryptedDek: b64ToBytes(row.encrypted_dek),
+          nonce: b64ToBytes(row.nonce),
+          dekNonce: b64ToBytes(row.dek_nonce),
+        },
+        env.WHEEL_TOKEN_KEK,
+      );
+    }
+    if (provider === "alpaca") {
+      const result = await verifyAlpacaPaperKeys({
+        apiKey: decrypted.api_key ?? "",
+        secretKey: decrypted.secret_key ?? "",
+        tradingBaseUrl: env.ALPACA_TRADING_BASE_URL,
+      });
+      if (!result.valid) {
+        return json({
+          valid: false,
+          error: "invalid credentials",
+          code: "invalid_credentials",
+          request_id: currentRequestId(),
+        });
+      }
+    }
     return json({ valid: true, error: null });
-  } catch {
+  } catch (error) {
+    if (error instanceof PaperVerifyError) {
+      return errorResponse("fail_closed", error.message, error.status);
+    }
     return json({
       valid: false,
       error: "invalid credentials",
@@ -339,6 +415,9 @@ async function accountBudget(
   const owned = await getOwnedAccount(env.DB, userId, accountId);
   if (!owned || owned.budget == null) {
     throw new Error("account budget unavailable; fail closed");
+  }
+  if (Number(owned.budget_confirmed) !== 1) {
+    throw new Error("account budget unconfirmed; fail closed");
   }
   return Number(owned.budget);
 }
@@ -389,15 +468,55 @@ async function handleScreen(
     }
   }
   const runId = crypto.randomUUID();
-  const now = new Date().toISOString();
+  const now = new Date();
+  let results: unknown;
+  try {
+    const market = await screenMarket(env, userId, now);
+    if (runType === "put_screen") {
+      const symbols = Array.isArray(body.symbols)
+        ? (body.symbols as unknown[]).map((item) => String(item))
+        : [];
+      if (symbols.length === 0) {
+        return errorResponse("invalid_request", "symbols are required", 422);
+      }
+      results = await runPutScreen({
+        symbols,
+        preset: String(body.preset ?? "moderate"),
+        buyingPower: Number(params.buying_power ?? budget),
+        market,
+        now,
+      });
+    } else {
+      results = await runCallScreen({
+        symbol: String(params.symbol ?? ""),
+        costBasis: Number(params.cost_basis),
+        market,
+        now,
+      });
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "screening failed; fail closed";
+    const runFailedAt = now.toISOString();
+    await env.DB.prepare(
+      `INSERT INTO screening_runs (id, user_id, run_type, status, params, error, created_at, completed_at)
+       VALUES (?, ?, ?, 'failed', ?, ?, ?, ?)`,
+    )
+      .bind(runId, userId, runType, JSON.stringify(params), message, runFailedAt, runFailedAt)
+      .run();
+    if (error instanceof ScreenDataMissing) {
+      return errorResponse("fail_closed", message, 409);
+    }
+    return responseForCaughtError(error);
+  }
+  const completedAt = now.toISOString();
   await env.DB.prepare(
     `INSERT INTO screening_runs (id, user_id, run_type, status, params, created_at, completed_at)
      VALUES (?, ?, ?, 'completed', ?, ?, ?)`,
   )
-    .bind(runId, userId, runType, JSON.stringify(params), now, now)
+    .bind(runId, userId, runType, JSON.stringify(params), completedAt, completedAt)
     .run();
   await env.DB.prepare("INSERT INTO screening_results (run_id, data) VALUES (?, ?)")
-    .bind(runId, JSON.stringify({ symbols: body.symbols ?? [], params }))
+    .bind(runId, JSON.stringify({ symbols: body.symbols ?? [], params, results }))
     .run();
   return json({ run_id: runId, status: "completed" }, 202);
 }
@@ -415,11 +534,29 @@ async function handleGetRun(
   if (!row) {
     return notFound();
   }
-  return json(row);
+  const stored = await env.DB.prepare(
+    "SELECT data FROM screening_results WHERE run_id = ? ORDER BY id DESC LIMIT 1",
+  )
+    .bind(runId)
+    .first<{ data: string }>();
+  let results: unknown = null;
+  if (stored?.data) {
+    try {
+      const parsed = JSON.parse(stored.data) as { results?: unknown };
+      results = parsed.results ?? parsed;
+    } catch {
+      results = null;
+    }
+  }
+  return json({ ...row, results });
 }
 
 async function refreshCalendar(env: Env): Promise<void> {
   if (env.ENVIRONMENT === "test") {
+    return;
+  }
+  if (env.ENVIRONMENT === "local") {
+    installLocalCalendar();
     return;
   }
   const headers: Record<string, string> = {};
@@ -446,9 +583,19 @@ async function resolveAccountId(
     return owned[0]!.account_id;
   }
   if (owned.length === 0) {
-    const accountId = crypto.randomUUID();
-    await ensureAccount(env.DB, userId, accountId);
-    return accountId;
+    // Stable id so concurrent first requests (dashboard + settings) share one row.
+    const accountId = `default:${userId}`;
+    await ensureAccount(env.DB, userId, accountId, {
+      confirmed: env.ENVIRONMENT === "test",
+    });
+    if (env.ENVIRONMENT === "local") {
+      await seedLocalKeys(env, userId);
+    }
+    const created = await listOwnedAccounts(env.DB, userId);
+    if (created.length === 1) {
+      return created[0]!.account_id;
+    }
+    return created.some((row) => row.account_id === accountId) ? accountId : null;
   }
   return null;
 }
@@ -512,6 +659,11 @@ async function handleCreateProposal(
   if (!accountId) {
     return notFound();
   }
+  try {
+    await accountBudget(env, userId, accountId);
+  } catch (error) {
+    return responseForCaughtError(error);
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
@@ -547,7 +699,7 @@ async function handleCreateProposal(
     });
   }
   const now = testNow(request, env);
-  if (env.ENVIRONMENT === "test") {
+  if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") {
     await stub.rememberTestNow(now.toISOString());
   }
   try {
@@ -619,8 +771,19 @@ async function handleListApprovals(
   if (!stub) {
     return notFound();
   }
-  const snap = (await stub.snapshot(userId)) as { approvals: unknown[] };
-  return json({ approvals: snap.approvals });
+  const snap = (await stub.snapshot(userId)) as {
+    approvals: Array<Record<string, unknown>>;
+  };
+  const approvals = snap.approvals.map((row) => ({
+    ...row,
+    approval_id: row.approvalId ?? row.approval_id,
+    client_order_id: row.clientOrderId ?? row.client_order_id,
+    expires_at: row.expiresAtIso ?? row.expiresAt ?? row.expires_at,
+    intent_type: row.intentType ?? row.intent_type,
+    limit_price: row.limitPrice ?? row.limit_price,
+    symbol: row.symbol ?? null,
+  }));
+  return json({ approvals });
 }
 
 async function handleApprove(
@@ -639,13 +802,20 @@ async function handleApprove(
   if (!accountId) {
     return notFound();
   }
+  try {
+    await accountBudget(env, userId, accountId);
+  } catch (error) {
+    return responseForCaughtError(error);
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
   }
   const now = testNow(request, env);
-  if (env.ENVIRONMENT === "test") {
+  if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") {
     await stub.rememberTestNow(now.toISOString());
+  }
+  if (env.ENVIRONMENT === "test") {
     const missing = request.headers.get("X-Wheel-Test-Missing-Source");
     const bid = request.headers.get("X-Wheel-Test-Quote-Bid");
     const ask = request.headers.get("X-Wheel-Test-Quote-Ask");
@@ -725,10 +895,13 @@ async function handleGetKill(env: Env, userId: string): Promise<Response> {
   const accounts = [];
   for (const row of owned) {
     const stub = await stubFor(env, userId, row.account_id);
-    const state = stub ? await stub.killSwitchState() : { tripped: false };
+    const state = stub
+      ? await stub.killSwitchState()
+      : { tripped: false, reason: null };
     accounts.push({
       account_id: row.account_id,
       kill_switch: Boolean(state.tripped),
+      reason: state.reason ?? null,
     });
   }
   const global = await env.DB.prepare(
@@ -761,10 +934,15 @@ async function handlePostKill(
   }
   const tripped = body.tripped !== false;
   if (tripped) {
-    await stub.tripKillSwitch(String(body.reason ?? "account kill switch"));
-  } else {
-    await stub.clearKillSwitch();
+    const result = await stub.tripKillSwitch(String(body.reason ?? "account kill switch"));
+    return json({
+      tripped,
+      account_id: accountId,
+      canceled: result.canceled,
+      cancel_errors: result.cancelErrors,
+    });
   }
+  await stub.clearKillSwitch();
   return json({ tripped, account_id: accountId });
 }
 
@@ -774,13 +952,15 @@ async function handlePositions(
   userId: string,
   url: URL,
 ): Promise<Response> {
-  const keys = await env.DB.prepare(
-    "SELECT 1 FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
-  )
-    .bind(userId)
-    .first();
-  if (!keys) {
-    return errorResponse("fail_closed", "broker keys not configured", 400);
+  if (env.ENVIRONMENT !== "local" && env.ENVIRONMENT !== "test") {
+    const keys = await env.DB.prepare(
+      "SELECT 1 FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
+    )
+      .bind(userId)
+      .first();
+    if (!keys) {
+      return errorResponse("fail_closed", "broker keys not configured", 400);
+    }
   }
   const accountId = await resolveAccountId(
     env,
@@ -794,18 +974,23 @@ async function handlePositions(
   if (!stub) {
     return notFound();
   }
-  const snap = (await stub.snapshot(userId)) as { wheel: Record<string, unknown> };
-  return json({ positions: [], wheel_state: snap.wheel });
+  const snap = (await stub.snapshot(userId)) as {
+    wheel: Record<string, unknown>;
+    positions: unknown[];
+  };
+  return json({ positions: snap.positions, wheel_state: snap.wheel });
 }
 
 async function handleAccount(env: Env, userId: string, url: URL): Promise<Response> {
-  const keys = await env.DB.prepare(
-    "SELECT 1 FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
-  )
-    .bind(userId)
-    .first();
-  if (!keys) {
-    return errorResponse("fail_closed", "broker keys not configured", 400);
+  if (env.ENVIRONMENT !== "local" && env.ENVIRONMENT !== "test") {
+    const keys = await env.DB.prepare(
+      "SELECT 1 FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
+    )
+      .bind(userId)
+      .first();
+    if (!keys) {
+      return errorResponse("fail_closed", "broker keys not configured", 400);
+    }
   }
   const accountId = await resolveAccountId(
     env,
@@ -838,6 +1023,7 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
     ) {
       return errorResponse("fail_closed", "account unavailable", 409);
     }
+    const owned = await getOwnedAccount(env.DB, userId, accountId);
     return json({
       available: true,
       buying_power: snap.buyingPower,
@@ -846,7 +1032,8 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
       capital_at_risk: snap.capitalAtRisk,
       paper: true,
       live_trading_opt_in: false,
-      budget: snap.budget,
+      budget: Number(owned?.budget_confirmed) === 1 ? snap.budget : null,
+      budget_confirmed: Number(owned?.budget_confirmed) === 1,
     });
   } catch (error) {
     return responseForCaughtError(error);
@@ -859,6 +1046,9 @@ async function handleOauthStart(
   url: URL,
   userId: string,
 ): Promise<Response> {
+  if (env.WHEEL_ALPACA_OAUTH_ENABLED !== "1") {
+    return errorResponse("oauth_not_configured", "oauth client is not configured", 500);
+  }
   const clientId = env.ALPACA_OAUTH_CLIENT_ID;
   if (!clientId) {
     return errorResponse("oauth_not_configured", "oauth client is not configured", 500);
@@ -985,5 +1175,132 @@ async function handleOauthCallback(
     )
     .run();
   await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?").bind(state).run();
-  return json({ status: "connected", provider: "alpaca", paper: true });
+  const ui = (env.WHEEL_PUBLIC_ORIGIN || new URL(request.url).origin).replace(/\/$/, "");
+  return Response.redirect(`${ui}/settings?oauth=connected`, 302);
+}
+
+async function handleMe(env: Env, userId: string): Promise<Response> {
+  const row = await env.DB.prepare("SELECT id, email FROM users WHERE id = ?")
+    .bind(userId)
+    .first<{ id: string; email: string | null }>();
+  return json({ user_id: userId, email: row?.email ?? null });
+}
+
+async function handleGetBudget(env: Env, userId: string, url: URL): Promise<Response> {
+  const accountId = await resolveAccountId(env, userId, url.searchParams.get("account_id"));
+  if (!accountId) {
+    return notFound();
+  }
+  const owned = await getOwnedAccount(env.DB, userId, accountId);
+  if (!owned || Number(owned.budget_confirmed) !== 1) {
+    return json({ confirmed: false, suggested_budget: 10000, account_id: accountId });
+  }
+  return json({
+    confirmed: true,
+    budget: Number(owned.budget),
+    account_id: accountId,
+  });
+}
+
+async function handlePostBudget(
+  request: Request,
+  env: Env,
+  userId: string,
+): Promise<Response> {
+  const body = await readJson(request);
+  if (body.confirmed !== true) {
+    return errorResponse("invalid_request", "budget confirmation is required", 422);
+  }
+  const budget = Number(body.budget);
+  if (!Number.isFinite(budget) || budget <= 0) {
+    return errorResponse("invalid_request", "budget must be greater than 0", 422);
+  }
+  const requested =
+    (body.account_id as string | undefined) ||
+    new URL(request.url).searchParams.get("account_id");
+  const accountId = await resolveAccountId(env, userId, requested);
+  if (!accountId) {
+    return notFound();
+  }
+  await confirmAccountBudget(env.DB, userId, accountId, budget);
+  const stub = await stubFor(env, userId, accountId);
+  if (stub) {
+    await stub.ensureAccount({
+      userId,
+      accountId,
+      paper: true,
+      liveOptIn: false,
+      budget,
+    });
+  }
+  return json({ confirmed: true, budget, account_id: accountId });
+}
+
+async function seedLocalKeys(env: Env, userId: string): Promise<void> {
+  const existing = await env.DB.prepare(
+    "SELECT 1 FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
+  )
+    .bind(userId)
+    .first();
+  if (existing) {
+    return;
+  }
+  const blob = await encryptSecret("local-paper-key", env.WHEEL_TOKEN_KEK);
+  const now = new Date().toISOString();
+  await env.DB.prepare(
+    `INSERT INTO api_keys (user_id, provider, key_name, encrypted_value, encrypted_dek, nonce, dek_nonce, is_paper, created_at, updated_at)
+     VALUES (?, 'alpaca', 'api_key', ?, ?, ?, ?, 1, ?, ?)`,
+  )
+    .bind(
+      userId,
+      bytesToB64(blob.encryptedValue),
+      bytesToB64(blob.encryptedDek),
+      bytesToB64(blob.nonce),
+      bytesToB64(blob.dekNonce),
+      now,
+      now,
+    )
+    .run();
+}
+
+async function screenMarket(env: Env, userId: string, now: Date) {
+  if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") {
+    return new FakeScreenMarket(() => now);
+  }
+  const row = await env.DB.prepare(
+    "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce, key_name FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
+  )
+    .bind(userId)
+    .first<{
+      encrypted_value: string;
+      encrypted_dek: string;
+      nonce: string;
+      dek_nonce: string;
+      key_name: string;
+    }>();
+  if (!row) {
+    throw new ScreenDataMissing("broker keys not configured; fail closed");
+  }
+  const secret = await decryptSecret(
+    {
+      encryptedValue: b64ToBytes(row.encrypted_value),
+      encryptedDek: b64ToBytes(row.encrypted_dek),
+      nonce: b64ToBytes(row.nonce),
+      dekNonce: b64ToBytes(row.dek_nonce),
+    },
+    env.WHEEL_TOKEN_KEK,
+  );
+  const headers: Record<string, string> =
+    row.key_name === "oauth_token"
+      ? { Authorization: `Bearer ${secret}` }
+      : {
+          "APCA-API-KEY-ID": secret,
+          "APCA-API-SECRET-KEY": "",
+        };
+  return new AlpacaScreenMarket(
+    env.ALPACA_TRADING_BASE_URL,
+    env.ALPACA_DATA_BASE_URL,
+    headers,
+    env.FINNHUB_API_KEY,
+  );
 }

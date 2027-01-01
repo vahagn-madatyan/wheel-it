@@ -18,6 +18,7 @@ describe("production wiring and broker bypass", () => {
     const source = readFileSync(join(ROOT, "wrangler.jsonc"), "utf8");
     expect(source).toContain('"PAPER_ONLY": "true"');
     expect(source).toContain('"WHEEL_DEV_AUTH": "0"');
+    expect(source).toContain('"WHEEL_ALPACA_OAUTH_ENABLED": "0"');
     expect(source).not.toContain("AlwaysOpenMarketCalendar");
     expect(source).toContain("paper-api.alpaca.markets");
     expect(source).not.toContain("https://api.alpaca.markets/v2");
