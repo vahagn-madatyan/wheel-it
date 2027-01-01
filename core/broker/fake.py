@@ -79,3 +79,15 @@ class FakeBrokerAdapter:
 
     def get_order_by_client_id(self, client_order_id: str) -> Optional[BrokerOrder]:
         return self._orders.get(client_order_id)
+
+    def get_open_orders(self) -> list[BrokerOrder]:
+        terminal = {"filled", "canceled", "cancelled", "rejected", "expired", "failed"}
+        return [
+            order
+            for order in self._orders.values()
+            if str(order.status).lower() not in terminal
+        ]
+
+    def seed_open_order(self, order: BrokerOrder) -> None:
+        """Insert a working broker order that is missing from the ledger."""
+        self._orders[order.client_order_id] = order

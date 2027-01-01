@@ -60,3 +60,6 @@ class BrokerAdapter(Protocol):
 
     def get_order_by_client_id(self, client_order_id: str) -> Optional[BrokerOrder]:
         """Look up a previously submitted order by client id, if the broker supports it."""
+
+    def get_open_orders(self) -> list[BrokerOrder]:
+        """Return broker orders that are still working or otherwise non-terminal."""

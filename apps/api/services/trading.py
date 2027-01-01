@@ -299,22 +299,83 @@ def _require_number(value: Any, label: str) -> float:
         raise MissingRiskInput(f"{label} is invalid; fail closed") from exc
 
 
+TERMINAL_LEDGER_STATES = frozenset(
+    {"filled", "canceled", "cancelled", "rejected", "expired", "failed"}
+)
+TERMINAL_BROKER_STATES = frozenset(
+    {"filled", "canceled", "cancelled", "rejected", "expired", "failed", "done_for_day"}
+)
+
+
+def ledger_state_counts(status: Optional[str]) -> bool:
+    """Unknown or non-terminal ledger states count toward exposure caps."""
+    if not status:
+        return True
+    return str(status).lower() not in TERMINAL_LEDGER_STATES
+
+
+def broker_state_counts(status: Optional[str]) -> bool:
+    """Unknown or non-terminal broker states count toward exposure caps."""
+    if not status:
+        return True
+    return str(status).lower() not in TERMINAL_BROKER_STATES
+
+
+def fetch_broker_open_orders(trade_client) -> list:
+    if trade_client is None:
+        raise MissingRiskInput("broker open orders are unavailable; fail closed")
+    getter = getattr(trade_client, "get_orders", None)
+    if not callable(getter):
+        raise MissingRiskInput("broker open orders are unavailable; fail closed")
+    try:
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        orders = getter(filter=GetOrdersRequest(status=QueryOrderStatus.OPEN))
+    except MissingRiskInput:
+        raise
+    except Exception as exc:
+        raise MissingRiskInput("broker open orders are unavailable; fail closed") from exc
+    if orders is None:
+        raise MissingRiskInput("broker open orders are unavailable; fail closed")
+    return list(orders)
+
+
+def broker_order_exposure_row(order) -> dict[str, Any]:
+    symbol = str(getattr(order, "symbol", "") or "")
+    qty = abs(float(getattr(order, "qty", 0) or 0))
+    try:
+        _underlying, _right, strike = parse_option_symbol(symbol)
+        notional = 100.0 * float(strike) * qty
+        intent_type = "sell_put" if "P" in symbol[-9:] else "sell_call"
+    except ValueError:
+        notional = 0.0
+        intent_type = "sell_put"
+    return {
+        "client_order_id": str(getattr(order, "client_order_id", "") or ""),
+        "symbol": symbol,
+        "intent_type": intent_type,
+        "qty": int(qty) if qty else 1,
+        "notional": notional,
+        "status": str(getattr(order, "status", "") or ""),
+        "created_at": None,
+    }
+
+
 async def ledger_daily_notional(
     db, user_id: str, exclude_client_order_id: Optional[str] = None
 ) -> float:
-    value = await db.fetchval(
-        """
-        SELECT COALESCE(SUM(notional), 0)
-        FROM order_ledger
-        WHERE user_id = $1
-          AND created_at::date = CURRENT_DATE
-          AND status IN ('pending_approval', 'approved', 'submitting', 'submitted')
-          AND ($2::text IS NULL OR client_order_id <> $2)
-        """,
-        uuid.UUID(user_id),
-        exclude_client_order_id,
-    )
-    return float(value or 0)
+    rows = await ledger_exposure_rows(db, user_id, exclude_client_order_id)
+    total = 0.0
+    today = datetime.now(timezone.utc).date()
+    for row in rows:
+        created = _row_get(row, "created_at")
+        if created is not None:
+            created_date = created.date() if hasattr(created, "date") else created
+            if created_date != today and str(created)[:10] != str(today):
+                continue
+        total += float(_row_get(row, "notional") or 0)
+    return total
 
 
 async def account_budget(db, user_id: str, account_id: str) -> float:
@@ -420,7 +481,6 @@ async def broker_context(
     return api_key, secret_key, positions, context, account_id, option_client, stock_client
 
 
-RESERVED_OPENING_STATUSES = ("pending_approval", "approved", "submitting")
 LIMIT_TOLERANCE = 0.10
 
 
@@ -446,27 +506,57 @@ async def _advisory_lock(db, user_id: str) -> None:
     await db.execute("SELECT pg_advisory_xact_lock(hashtext($1))", str(user_id))
 
 
-async def ledger_reserved_rows(
+async def ledger_exposure_rows(
     db, user_id: str, exclude_client_order_id: Optional[str] = None
 ) -> list:
     fetch = getattr(db, "fetch", None)
     if not callable(fetch):
-        return []
+        raise MissingRiskInput("order ledger is unavailable; fail closed")
     try:
         rows = await db.fetch(
             """
-            SELECT client_order_id, symbol, intent_type, qty, notional, status
+            SELECT client_order_id, symbol, intent_type, qty, notional, status, created_at
             FROM order_ledger
             WHERE user_id = $1
-              AND status IN ('pending_approval', 'approved', 'submitting')
               AND ($2::text IS NULL OR client_order_id <> $2)
             """,
             uuid.UUID(user_id),
             exclude_client_order_id,
         )
-    except Exception:
-        return []
-    return list(rows or [])
+    except MissingRiskInput:
+        raise
+    except Exception as exc:
+        raise MissingRiskInput("order ledger is unavailable; fail closed") from exc
+    return [row for row in (rows or []) if ledger_state_counts(_row_get(row, "status"))]
+
+
+async def ledger_reserved_rows(
+    db, user_id: str, exclude_client_order_id: Optional[str] = None
+) -> list:
+    return await ledger_exposure_rows(db, user_id, exclude_client_order_id)
+
+
+def union_exposure_rows(ledger_rows, open_orders) -> list:
+    seen = {
+        str(_row_get(row, "client_order_id") or "")
+        for row in ledger_rows
+        if _row_get(row, "client_order_id")
+    }
+    merged = list(ledger_rows)
+    for order in open_orders or []:
+        status = getattr(order, "status", None)
+        if isinstance(order, dict):
+            status = order.get("status")
+        if not broker_state_counts(status):
+            continue
+        row = order if isinstance(order, dict) else broker_order_exposure_row(order)
+        client_order_id = str(_row_get(row, "client_order_id") or "")
+        if client_order_id and client_order_id in seen:
+            continue
+        if client_order_id:
+            seen.add(client_order_id)
+        merged.append(row)
+    return merged
 
 
 def _row_get(row, key, default=None):
@@ -516,13 +606,22 @@ async def apply_reserved_exposure(
     positions,
     underlying: str,
     exclude_client_order_id: Optional[str] = None,
+    trade_client=None,
 ) -> RiskContext:
-    rows = await ledger_reserved_rows(
+    ledger_rows = await ledger_reserved_rows(
         db, user_id, exclude_client_order_id=exclude_client_order_id
     )
-    used = await ledger_daily_notional(
-        db, user_id, exclude_client_order_id=exclude_client_order_id
-    )
+    open_orders = fetch_broker_open_orders(trade_client)
+    rows = union_exposure_rows(ledger_rows, open_orders)
+    used = 0.0
+    today = datetime.now(timezone.utc).date()
+    for row in rows:
+        created = _row_get(row, "created_at")
+        if created is not None:
+            created_date = created.date() if hasattr(created, "date") else None
+            if created_date is not None and created_date != today:
+                continue
+        used += float(_row_get(row, "notional") or 0)
     budget = await account_budget(db, user_id, account_id)
     context.contracts_on_symbol = reserved_contracts_on_symbol(
         positions, rows, underlying

@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 import asyncpg
 
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
+from apps.api.services.clients import create_alpaca_clients
 from apps.api.services.trading import (
     MissingRiskInput,
     apply_reserved_exposure,
@@ -125,6 +126,9 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                 continue
             async with user_trading_lock(conn, user_id):
                 context.now = datetime.now(timezone.utc)
+                trade_client, _option, _stock = create_alpaca_clients(
+                    api_key, secret_key, is_paper=True
+                )
                 await apply_reserved_exposure(
                     conn,
                     user_id,
@@ -133,6 +137,7 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                     positions,
                     intent.underlying,
                     exclude_client_order_id=intent.idempotency_key,
+                    trade_client=trade_client,
                 )
                 gateway = await load_gateway(conn, user_id, api_key, secret_key)
                 try:

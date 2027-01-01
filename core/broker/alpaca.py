@@ -121,6 +121,28 @@ class AlpacaBrokerAdapter:
             )
         return positions
 
+    def get_open_orders(self) -> list[BrokerOrder]:
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+
+        orders = self._trade_client.get_orders(
+            filter=GetOrdersRequest(status=QueryOrderStatus.OPEN)
+        )
+        result = []
+        for order in orders or []:
+            result.append(
+                BrokerOrder(
+                    client_order_id=str(getattr(order, "client_order_id", "") or ""),
+                    broker_order_id=str(getattr(order, "id", "")),
+                    symbol=str(getattr(order, "symbol", "")),
+                    qty=float(getattr(order, "qty", 0) or 0),
+                    side=str(getattr(order, "side", "")),
+                    status=str(getattr(order, "status", "")),
+                    submitted_at=datetime.now(timezone.utc),
+                )
+            )
+        return result
+
     def get_order_by_client_id(self, client_order_id: str) -> Optional[BrokerOrder]:
         try:
             order = self._trade_client.get_order_by_client_id(client_order_id)

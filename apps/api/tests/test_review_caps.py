@@ -83,13 +83,15 @@ def test_reserved_rows_count_toward_contract_and_open_caps():
 @patch("apps.api.routers.trading.lookup_earnings_date", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.fetch_option_quote_details")
 @patch("apps.api.routers.trading.broker_context", new_callable=AsyncMock)
+@patch("apps.api.routers.trading.create_alpaca_clients")
+@patch("apps.api.services.trading.fetch_broker_open_orders", return_value=[])
 @patch("apps.api.services.trading.ledger_reserved_rows", new_callable=AsyncMock)
-@patch("apps.api.services.trading.ledger_daily_notional", new_callable=AsyncMock)
 @patch("apps.api.services.trading.account_budget", new_callable=AsyncMock)
 def test_second_strike_same_underlying_refused_at_request(
     mock_budget,
-    mock_used,
     mock_rows,
+    _open_orders,
+    mock_clients,
     mock_broker,
     mock_quote,
     mock_earnings,
@@ -100,7 +102,7 @@ def test_second_strike_same_underlying_refused_at_request(
     mock_db,
 ):
     mock_budget.return_value = 10000.0
-    mock_used.return_value = 4500.0
+    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
     mock_rows.return_value = [
         {"symbol": PUT_A, "intent_type": "sell_put", "qty": 1, "status": "pending_approval"}
     ]
@@ -311,3 +313,179 @@ async def test_worker_submit_path_refreshes_market_data():
 
     assert "refresh_intent_for_submit" in worker.submit_approved.__code__.co_names
     assert submit_approved is worker.submit_approved
+
+
+def test_unknown_ledger_state_counts_toward_caps():
+    from apps.api.services.trading import ledger_state_counts, union_exposure_rows
+
+    assert ledger_state_counts("mystery") is True
+    rows = union_exposure_rows(
+        [
+            {
+                "client_order_id": "unk-1",
+                "symbol": PUT_A,
+                "intent_type": "sell_put",
+                "qty": 1,
+                "notional": 4500,
+                "status": "mystery",
+            }
+        ],
+        [],
+    )
+    assert reserved_contracts_on_symbol([], rows, "AAPL") == 1
+    assert reserved_open_positions([], rows) == 1
+
+
+def test_broker_open_order_missing_from_ledger_still_counts():
+    from datetime import datetime, timezone
+
+    from apps.api.services.trading import union_exposure_rows
+    from core.broker.base import BrokerOrder
+
+    adapter = FakeBrokerAdapter()
+    adapter.seed_open_order(
+        BrokerOrder(
+            client_order_id="broker-only",
+            broker_order_id="b-1",
+            symbol=PUT_A,
+            qty=1,
+            side="sell",
+            status="accepted",
+            submitted_at=datetime.now(timezone.utc),
+        )
+    )
+    rows = union_exposure_rows([], adapter.get_open_orders())
+    assert reserved_contracts_on_symbol([], rows, "AAPL") == 1
+    assert reserved_open_positions([], rows) == 1
+
+
+def test_submitted_unfilled_order_counts_and_dedupes_by_client_order_id():
+    from datetime import datetime, timezone
+
+    from apps.api.services.trading import union_exposure_rows
+    from core.broker.base import BrokerOrder
+
+    ledger = [
+        {
+            "client_order_id": "put-a",
+            "symbol": PUT_A,
+            "intent_type": "sell_put",
+            "qty": 1,
+            "notional": 4500,
+            "status": "submitted",
+        }
+    ]
+    broker = [
+        BrokerOrder(
+            client_order_id="put-a",
+            broker_order_id="b-1",
+            symbol=PUT_A,
+            qty=1,
+            side="sell",
+            status="accepted",
+            submitted_at=datetime.now(timezone.utc),
+        )
+    ]
+    rows = union_exposure_rows(ledger, broker)
+    assert len(rows) == 1
+    assert reserved_contracts_on_symbol([], rows, "AAPL") == 1
+
+
+@patch("apps.api.routers.trading.persist_gateway", new_callable=AsyncMock)
+@patch("apps.api.routers.trading.load_gateway")
+@patch("apps.api.routers.trading.lookup_earnings_date", new_callable=AsyncMock)
+@patch("apps.api.routers.trading.fetch_option_quote_details")
+@patch("apps.api.routers.trading.broker_context", new_callable=AsyncMock)
+@patch("apps.api.routers.trading.create_alpaca_clients")
+@patch("apps.api.services.trading.fetch_broker_open_orders", return_value=[])
+@patch("apps.api.services.trading.ledger_reserved_rows", new_callable=AsyncMock)
+@patch("apps.api.services.trading.account_budget", new_callable=AsyncMock)
+def test_unfilled_submitted_order_refuses_second_proposal_at_request(
+    mock_budget,
+    mock_rows,
+    _open_orders,
+    mock_clients,
+    mock_broker,
+    mock_quote,
+    mock_earnings,
+    mock_load,
+    _persist,
+    client,
+    mock_auth,
+    mock_db,
+):
+    mock_budget.return_value = 10000.0
+    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_rows.return_value = [
+        {
+            "client_order_id": "put-a",
+            "symbol": PUT_A,
+            "intent_type": "sell_put",
+            "qty": 1,
+            "notional": 4500,
+            "status": "submitted",
+        }
+    ]
+    mock_broker.return_value = _broker()
+    mock_quote.return_value = (-0.20, datetime.now(timezone.utc), 1.25)
+    mock_earnings.return_value = date.today() + timedelta(days=60)
+    mock_load.return_value = OrderGateway(FakeBrokerAdapter())
+    _seed(client, "prop-unfilled", PUT_B, 40.0)
+    resp = client.post("/api/orders", json={"proposal_id": "prop-unfilled"})
+    assert resp.status_code in {400, 409, 422}
+
+
+def test_unfilled_submitted_order_refuses_second_proposal_at_submit():
+    from apps.api.services.trading import reserved_contracts_on_symbol, union_exposure_rows
+
+    adapter = FakeBrokerAdapter()
+    gateway = OrderGateway(adapter)
+    first = valid_put_intent(idempotency_key="put-a", symbol=PUT_A, strike=45.0)
+    second = valid_put_intent(idempotency_key="put-b", symbol=PUT_B, strike=40.0)
+    pending_a = gateway.request_order(first, valid_context(), now=NOW)
+    gateway.approvals.approve(pending_a.approval_id, user_id="user-a", now=NOW)
+    gateway.ledger.mark_status("user-a", "put-a", "approved")
+    submitted = gateway.submit_approved_order(
+        user_id="user-a",
+        approval_id=pending_a.approval_id,
+        intent=first,
+        context=valid_context(),
+        now=NOW,
+    )
+    assert submitted.status == "submitted"
+    assert adapter.get_positions() == []
+    assert adapter.get_open_orders()
+    rows = union_exposure_rows(
+        [
+            {
+                "client_order_id": "put-a",
+                "symbol": PUT_A,
+                "intent_type": "sell_put",
+                "qty": 1,
+                "status": "submitted",
+            }
+        ],
+        adapter.get_open_orders(),
+    )
+    pending_b = gateway.request_order(second, valid_context(), now=NOW)
+    gateway.approvals.approve(pending_b.approval_id, user_id="user-a", now=NOW)
+    gateway.ledger.mark_status("user-a", "put-b", "approved")
+    refused = gateway.submit_approved_order(
+        user_id="user-a",
+        approval_id=pending_b.approval_id,
+        intent=second,
+        context=valid_context(
+            contracts_on_symbol=reserved_contracts_on_symbol([], rows, "AAPL"),
+            open_positions=1,
+        ),
+        now=NOW,
+    )
+    assert refused.status == "rejected"
+    assert adapter.submit_calls == 1
+
+
+def test_open_orders_unavailable_fails_closed():
+    from apps.api.services.trading import fetch_broker_open_orders
+
+    with pytest.raises(MissingRiskInput, match="open orders"):
+        fetch_broker_open_orders(None)

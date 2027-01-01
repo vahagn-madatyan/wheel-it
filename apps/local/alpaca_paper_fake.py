@@ -25,6 +25,7 @@ app = FastAPI(title="wheel-it Alpaca paper fake")
 # symbol -> last trade price
 PRICES = {"WHEEL": 50.0, "OTHER": 40.0, "AAPL": 50.0}
 QUOTE_OVERRIDES: dict[str, dict[str, Any]] = {}
+HOLD_FILLS = False
 
 
 def _occ(underlying: str, exp: date, right: str, strike: float) -> str:
@@ -224,9 +225,15 @@ async def submit_order(
         symbol=symbol,
         qty=qty,
         side=side,
+        status="accepted" if HOLD_FILLS else "filled",
     )
+    if HOLD_FILLS:
+        payload["filled_qty"] = "0"
+        payload["filled_at"] = None
     state.orders[order_id] = payload
     state.orders_by_client[client_order_id] = order_id
+    if HOLD_FILLS:
+        return payload
 
     contract = CONTRACT_BY_SYMBOL.get(symbol)
     if contract:
@@ -295,11 +302,16 @@ async def order_by_client_id(
 
 @app.get("/v2/orders")
 async def list_orders(
+    status: Optional[str] = Query(default=None),
     apca_api_key_id: Optional[str] = Header(default=None, alias="APCA-API-KEY-ID"),
     apca_api_secret_key: Optional[str] = Header(default=None, alias="APCA-API-SECRET-KEY"),
 ) -> list[dict[str, Any]]:
     state = _creds(apca_api_key_id, apca_api_secret_key)
-    return list(state.orders.values())
+    orders = list(state.orders.values())
+    if status == "open":
+        terminal = {"filled", "canceled", "cancelled", "rejected", "expired", "failed"}
+        orders = [order for order in orders if str(order.get("status", "")).lower() not in terminal]
+    return orders
 
 
 @app.get("/v2/stocks/trades/latest")
@@ -354,6 +366,14 @@ async def option_snapshots(symbols: str = Query(...)) -> dict[str, Any]:
             },
         }
     return {"snapshots": snapshots, "next_page_token": None}
+
+
+@app.post("/admin/hold-fills")
+async def admin_hold_fills(body: dict[str, Any]) -> dict[str, Any]:
+    """Leave new orders working and unfilled until explicitly filled."""
+    global HOLD_FILLS
+    HOLD_FILLS = bool(body.get("hold", True))
+    return {"status": "ok", "hold_fills": HOLD_FILLS}
 
 
 @app.post("/admin/quote")

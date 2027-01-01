@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 
 from apps.api.services.auth import get_current_user
+from apps.api.services.clients import create_alpaca_clients
 from apps.api.services.database import get_db
 from apps.api.services.earnings import lookup_earnings_date
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
@@ -176,8 +177,17 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
     )
     try:
         async with user_trading_lock(db, user_id):
+            trade_client, _option, _stock = create_alpaca_clients(
+                api_key, secret_key, is_paper=True
+            )
             await apply_reserved_exposure(
-                db, user_id, account_id, context, positions, underlying
+                db,
+                user_id,
+                account_id,
+                context,
+                positions,
+                underlying,
+                trade_client=trade_client,
             )
             gateway = await load_gateway(db, user_id, api_key, secret_key)
             try:
