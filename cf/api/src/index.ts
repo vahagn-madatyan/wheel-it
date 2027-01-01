@@ -568,6 +568,7 @@ async function handleCreateProposal(
       approval_id: result.approvalId,
       proposal_id: result.approvalId,
       reasons: result.reasons,
+      limit_price: result.limitPrice ?? null,
     });
   } catch (error) {
     if (error instanceof ProposalError) {
@@ -709,7 +710,9 @@ async function handleApprove(
     if (
       message.includes("kill switch") ||
       message.includes("expired") ||
-      message.includes("fail closed")
+      message.includes("fail closed") ||
+      message.includes("approved") ||
+      message.includes("limit")
     ) {
       return json({ error: message }, 409);
     }

@@ -11,6 +11,7 @@ import {
 } from "../risk/engine";
 import {
   assertLimitPriceBound,
+  assertNeverWorseThanApproved,
   limitPriceFromQuote,
   LimitPriceError,
 } from "./limitPrice";
@@ -28,6 +29,7 @@ export interface GatewayResult {
   approvalId?: string | null;
   brokerOrder?: BrokerOrder | null;
   reasons?: string[] | null;
+  limitPrice?: number | null;
   idempotentReplay: boolean;
 }
 
@@ -88,6 +90,16 @@ export class OrderGateway {
       return this.replay(existing);
     }
 
+    let approvedLimit: number;
+    try {
+      approvedLimit = this.approvedLimitFromIntent(intent);
+    } catch (error) {
+      if (error instanceof LimitPriceError) {
+        throw new OrderGatewayError(error.message);
+      }
+      throw error;
+    }
+
     const decision = this.riskEngine.evaluate(intent, context);
     if (!decision.allowed) {
       const entry: LedgerEntry = {
@@ -122,6 +134,7 @@ export class OrderGateway {
       intentType: intent.intentType,
       qty: intent.qty,
       notional: intent.notional,
+      limitPrice: approvedLimit,
       status: "pending_approval",
       createdAt: now,
       rejectReasons: [],
@@ -153,7 +166,7 @@ export class OrderGateway {
           idempotentReplay: false,
         };
       }
-      reserved.entry.status = "approved";
+      this.ledger.markStatus(intent.userId, intent.idempotencyKey, "approved", "pending_approval");
       return this.submitApprovedOrder({
         userId: intent.userId,
         approvalId: approval.approvalId,
@@ -164,12 +177,13 @@ export class OrderGateway {
     }
 
     if (approval.status === "expired") {
-      reserved.entry.status = "expired";
+      this.ledger.markStatus(intent.userId, intent.idempotencyKey, "expired", "pending_approval");
       return {
         status: "expired",
         clientOrderId: intent.idempotencyKey,
         approvalId: approval.approvalId,
         reasons: ["approval expired at market close"],
+        limitPrice: approvedLimit,
         idempotentReplay: false,
       };
     }
@@ -178,6 +192,7 @@ export class OrderGateway {
       status: "pending_approval",
       clientOrderId: intent.idempotencyKey,
       approvalId: approval.approvalId,
+      limitPrice: approvedLimit,
       idempotentReplay: false,
     };
   }
@@ -204,7 +219,7 @@ export class OrderGateway {
     if (input.intent.userId !== input.userId) {
       throw new OrderGatewayError("cannot approve another user's order");
     }
-    this.ledger.markStatus(input.userId, approval.clientOrderId, "approved");
+    this.ledger.markStatus(input.userId, approval.clientOrderId, "approved", "pending_approval");
     return this.submitApprovedOrder({
       userId: input.userId,
       approvalId: input.approvalId,
@@ -300,17 +315,19 @@ export class OrderGateway {
       timestamp: intent.quoteTimestamp ?? null,
       delta: intent.delta ?? null,
     };
-    let limitPrice = intent.limitPrice ?? null;
+    const approvedLimit = entry.limitPrice;
+    let limitPrice: number;
     try {
-      if (limitPrice == null) {
-        limitPrice = limitPriceFromQuote(
-          intent.side,
-          quote,
-          this.config.limitPriceBoundBps,
-        );
-      } else {
-        assertLimitPriceBound(limitPrice, quote, this.config.limitPriceBoundBps);
+      if (approvedLimit == null) {
+        throw new LimitPriceError("approved limit price missing; fail closed");
       }
+      limitPrice = limitPriceFromQuote(
+        intent.side,
+        quote,
+        this.config.limitPriceBoundBps,
+      );
+      assertLimitPriceBound(limitPrice, quote, this.config.limitPriceBoundBps);
+      assertNeverWorseThanApproved(intent.side, limitPrice, approvedLimit);
     } catch (error) {
       if (error instanceof LimitPriceError) {
         throw new OrderGatewayError(error.message);
@@ -318,7 +335,8 @@ export class OrderGateway {
       throw error;
     }
 
-    this.ledger.markStatus(intent.userId, intent.idempotencyKey, "submitting");
+    this.ledger.markStatus(intent.userId, intent.idempotencyKey, "submitting", "approved");
+    entry.sentLimitPrice = limitPrice;
 
     let brokerOrder: BrokerOrder;
     if (
@@ -354,6 +372,7 @@ export class OrderGateway {
       clientOrderId: intent.idempotencyKey,
       approvalId: entry.approvalId ?? null,
       brokerOrder,
+      limitPrice,
       idempotentReplay: false,
     };
   }
@@ -443,6 +462,20 @@ export class OrderGateway {
     if (now.getTime() >= approval.expiresAt.getTime()) {
       throw new OrderGatewayError("approval expired");
     }
+  }
+
+  private approvedLimitFromIntent(intent: OrderIntent): number {
+    const quote = {
+      symbol: intent.symbol,
+      bid: intent.bid ?? null,
+      ask: intent.ask ?? null,
+      timestamp: intent.quoteTimestamp ?? null,
+      delta: intent.delta ?? null,
+    };
+    if (intent.limitPrice != null) {
+      return intent.limitPrice;
+    }
+    return limitPriceFromQuote(intent.side, quote, this.config.limitPriceBoundBps);
   }
 
   private shouldAutoApprove(intent: OrderIntent): boolean {

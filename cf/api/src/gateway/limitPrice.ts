@@ -29,6 +29,29 @@ export function limitPriceFromQuote(
   return Math.round(raw * 100) / 100;
 }
 
+export function assertNeverWorseThanApproved(
+  side: string,
+  sent: number,
+  approved: number,
+): void {
+  if (!Number.isFinite(approved) || approved <= 0) {
+    throw new LimitPriceError("approved limit price missing; fail closed");
+  }
+  if (side.toLowerCase() === "sell") {
+    if (sent < approved) {
+      throw new LimitPriceError(
+        "fresh quote cannot meet the approved sell limit; fail closed",
+      );
+    }
+    return;
+  }
+  if (sent > approved) {
+    throw new LimitPriceError(
+      "fresh quote cannot meet the approved buy limit; fail closed",
+    );
+  }
+}
+
 export function assertLimitPriceBound(
   limitPrice: number,
   quote: Quote,

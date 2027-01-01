@@ -78,7 +78,9 @@ export class TradingAccount extends DurableObject<Env> {
         broker_order_id TEXT,
         approval_id TEXT,
         reject_reasons TEXT,
-        intent_payload TEXT
+        intent_payload TEXT,
+        limit_price REAL,
+        sent_limit_price REAL
       );
       CREATE TABLE IF NOT EXISTS approvals (
         approval_id TEXT PRIMARY KEY,
@@ -109,6 +111,16 @@ export class TradingAccount extends DurableObject<Env> {
     } catch {
       // column already present
     }
+    try {
+      this.sql().exec("ALTER TABLE ledger ADD COLUMN limit_price REAL");
+    } catch {
+      // column already present
+    }
+    try {
+      this.sql().exec("ALTER TABLE ledger ADD COLUMN sent_limit_price REAL");
+    } catch {
+      // column already present
+    }
   }
 
   private restore(): void {
@@ -136,6 +148,8 @@ export class TradingAccount extends DurableObject<Env> {
         intentPayload: row.intent_payload
           ? (JSON.parse(String(row.intent_payload)) as Record<string, unknown>)
           : null,
+        limitPrice: row.limit_price == null ? null : Number(row.limit_price),
+        sentLimitPrice: row.sent_limit_price == null ? null : Number(row.sent_limit_price),
       });
     }
     for (const row of this.sql().exec("SELECT * FROM approvals").toArray()) {
@@ -346,6 +360,7 @@ export class TradingAccount extends DurableObject<Env> {
       qty: 1,
       filledQty: 0,
       notional: 5500,
+      limitPrice: 1.24,
       status: "approved",
       createdAt: new Date(input.nowIso),
       rejectReasons: [],
@@ -409,8 +424,9 @@ export class TradingAccount extends DurableObject<Env> {
     this.sql().exec(
       `INSERT OR REPLACE INTO ledger
        (client_order_id, user_id, account_id, symbol, intent_type, qty, filled_qty, notional, status,
-        created_at, submitted_at, broker_order_id, approval_id, reject_reasons, intent_payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        created_at, submitted_at, broker_order_id, approval_id, reject_reasons, intent_payload,
+        limit_price, sent_limit_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.clientOrderId,
       entry.userId,
       entry.accountId,
@@ -426,6 +442,8 @@ export class TradingAccount extends DurableObject<Env> {
       entry.approvalId ?? null,
       JSON.stringify(entry.rejectReasons ?? []),
       entry.intentPayload ? JSON.stringify(entry.intentPayload) : null,
+      entry.limitPrice ?? null,
+      entry.sentLimitPrice ?? null,
     );
   }
 
@@ -433,15 +451,18 @@ export class TradingAccount extends DurableObject<Env> {
     await this.env.DB.prepare(
       `INSERT INTO order_ledger
        (id, user_id, account_id, client_order_id, symbol, intent_type, qty, notional, status,
-        broker_order_id, approval_id, reject_reasons, intent_payload, created_at, submitted_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        broker_order_id, approval_id, reject_reasons, intent_payload, created_at, submitted_at,
+        limit_price, sent_limit_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, client_order_id) DO UPDATE SET
          status = excluded.status,
          broker_order_id = excluded.broker_order_id,
          approval_id = excluded.approval_id,
          reject_reasons = excluded.reject_reasons,
          intent_payload = excluded.intent_payload,
-         submitted_at = excluded.submitted_at`,
+         submitted_at = excluded.submitted_at,
+         limit_price = excluded.limit_price,
+         sent_limit_price = excluded.sent_limit_price`,
     )
       .bind(
         `${entry.userId}:${entry.clientOrderId}`,
@@ -459,6 +480,8 @@ export class TradingAccount extends DurableObject<Env> {
         entry.intentPayload ? JSON.stringify(entry.intentPayload) : null,
         entry.createdAt.toISOString(),
         entry.submittedAt ? entry.submittedAt.toISOString() : null,
+        entry.limitPrice ?? null,
+        entry.sentLimitPrice ?? null,
       )
       .run();
   }
@@ -488,6 +511,7 @@ export class TradingAccount extends DurableObject<Env> {
   private async serverInputs(
     request: ServerOrderRequest,
     now: Date,
+    countPendingApprovals = true,
   ): Promise<{ intent: OrderIntent; context: RiskContext }> {
     await this.ensureProductionAdapter();
     const meta = this.readMeta();
@@ -501,6 +525,7 @@ export class TradingAccount extends DurableObject<Env> {
       ledger: this.requireGateway().ledger,
       budget: requireBudget(meta.budget),
       now,
+      countPendingApprovals,
     });
     if (this.env.ENVIRONMENT === "test") {
       const adapter = this.adapter;
@@ -578,16 +603,26 @@ export class TradingAccount extends DurableObject<Env> {
       }
       entry.filledQty = Number(found.filledQty ?? 0);
       const status = found.status.toLowerCase();
-      if (status === "filled") {
-        entry.status = "filled";
-      } else if (status === "partially_filled") {
-        entry.status = "partially_filled";
-      } else if (status === "canceled" || status === "cancelled") {
-        entry.status = "canceled";
-      } else if (status === "expired") {
-        entry.status = "expired";
-      } else if (status === "rejected") {
-        entry.status = "rejected";
+      const next =
+        status === "filled"
+          ? "filled"
+          : status === "partially_filled"
+            ? "partially_filled"
+            : status === "canceled" || status === "cancelled"
+              ? "canceled"
+              : status === "expired"
+                ? "expired"
+                : status === "rejected"
+                  ? "rejected"
+                  : status === "accepted"
+                    ? "accepted"
+                    : null;
+      if (next) {
+        try {
+          this.requireGateway().ledger.markStatus(meta.userId, entry.clientOrderId, next);
+        } catch {
+          // Keep the prior status so exposure stays counted.
+        }
       }
     }
   }
@@ -710,6 +745,7 @@ export class TradingAccount extends DurableObject<Env> {
         qty: request.qty,
         side: request.side,
         intentType: request.intentType,
+        limit_price: entry.limitPrice ?? null,
       };
     }
     await this.persist();
@@ -725,7 +761,15 @@ export class TradingAccount extends DurableObject<Env> {
     this.requireGateway().approvals.approve(approvalId, userId, new Date(nowIso));
     const approval = this.requireGateway().approvals.get(approvalId);
     if (approval) {
-      this.requireGateway().ledger.markStatus(userId, approval.clientOrderId, "approved");
+      const entry = this.requireGateway().ledger.get(userId, approval.clientOrderId);
+      if (entry?.status === "pending_approval") {
+        this.requireGateway().ledger.markStatus(
+          userId,
+          approval.clientOrderId,
+          "approved",
+          "pending_approval",
+        );
+      }
     }
     await this.persist();
     await this.scheduleAlarm();
@@ -739,7 +783,10 @@ export class TradingAccount extends DurableObject<Env> {
     this.requireGateway().approvals.reject(approvalId, userId, new Date(nowIso));
     const approval = this.requireGateway().approvals.get(approvalId);
     if (approval) {
-      this.requireGateway().ledger.markStatus(userId, approval.clientOrderId, "rejected");
+      const entry = this.requireGateway().ledger.get(userId, approval.clientOrderId);
+      if (entry && (entry.status === "pending_approval" || entry.status === "approved")) {
+        this.requireGateway().ledger.markStatus(userId, approval.clientOrderId, "rejected");
+      }
     }
     await this.persist();
   }
@@ -784,6 +831,7 @@ export class TradingAccount extends DurableObject<Env> {
           idempotencyKey: entry.clientOrderId,
         },
         new Date(input.nowIso),
+        false,
       );
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "fail closed");

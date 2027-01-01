@@ -297,6 +297,128 @@ describe("unit safety regressions", () => {
       openOrders: [],
     });
     expect(exposure.contractsOnUnderlying("AAPL")).toBe(1);
+    expect(exposure.dailyNotionalUsed).toBe(5000);
+  });
+
+  it("counts filled opening notional after the position is closed", async () => {
+    const { collectExposure } = await import("../src/sources");
+    const exposure = collectExposure({
+      positions: [],
+      ledger: [
+        {
+          clientOrderId: "filled-1",
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          intentType: "sell_put",
+          qty: 1,
+          filledQty: 1,
+          notional: 5000,
+          status: "filled",
+          createdAt: NOW,
+          rejectReasons: [],
+        },
+      ],
+      openOrders: [],
+      now: NOW,
+    });
+    expect(exposure.dailyNotionalUsed).toBe(5000);
+    const nextDay = collectExposure({
+      positions: [],
+      ledger: [
+        {
+          clientOrderId: "filled-1",
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          intentType: "sell_put",
+          qty: 1,
+          filledQty: 1,
+          notional: 5000,
+          status: "filled",
+          createdAt: NOW,
+          rejectReasons: [],
+        },
+      ],
+      openOrders: [],
+      now: new Date("2026-06-16T14:00:00Z"),
+    });
+    expect(nextDay.dailyNotionalUsed).toBe(0);
+  });
+
+  it("counts remaining plus filled quantity for a working order's daily notional", async () => {
+    const { collectExposure } = await import("../src/sources");
+    const exposure = collectExposure({
+      positions: [],
+      ledger: [
+        {
+          clientOrderId: "partial-1",
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          intentType: "sell_put",
+          qty: 2,
+          filledQty: 1,
+          notional: 10000,
+          status: "partially_filled",
+          createdAt: NOW,
+          rejectReasons: [],
+        },
+      ],
+      openOrders: [
+        {
+          clientOrderId: "partial-1",
+          brokerOrderId: "brk-1",
+          symbol: "AAPL260717P00050000",
+          qty: 2,
+          filledQty: 1,
+          side: "sell",
+          status: "partially_filled",
+          submittedAt: NOW,
+          orderType: "limit",
+        },
+      ],
+      now: NOW,
+    });
+    expect(exposure.dailyNotionalUsed).toBe(10000);
+  });
+
+  it("fails closed when the approved limit is missing at submit", async () => {
+    const { gateway, adapter } = makeGateway();
+    const intent = validPutIntent();
+    const pending = await gateway.requestOrder(intent, validContext(), NOW);
+    const entry = gateway.ledger.get("user-a", intent.idempotencyKey)!;
+    entry.limitPrice = null;
+    await expect(
+      gateway.approveAndSubmit({
+        userId: "user-a",
+        approvalId: pending.approvalId!,
+        intent,
+        context: validContext(),
+        now: NOW,
+      }),
+    ).rejects.toThrow(/approved limit price missing|fail closed/);
+    expect(adapter.submitCalls).toBe(0);
+  });
+
+  it("leaves a fake close position in place until the close order fills", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    adapter.setPositions([
+      {
+        symbol: "AAPL260717P00050000",
+        qty: -1,
+        assetClass: "us_option",
+        avgEntryPrice: 1.25,
+      },
+    ]);
+    await adapter.closePosition("AAPL260717P00050000", "close-1", 1.26, 1, "buy");
+    expect((await adapter.getPositions()).some((pos) => pos.symbol === "AAPL260717P00050000")).toBe(
+      true,
+    );
+    adapter.fillOpenOrders();
+    expect((await adapter.getPositions()).some((pos) => pos.symbol === "AAPL260717P00050000")).toBe(
+      false,
+    );
   });
 
   it("refuses a buy side on an opening submit and a close without a held short", async () => {

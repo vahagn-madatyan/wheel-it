@@ -213,7 +213,8 @@ describe("order gateway", () => {
       now: new Date(NOW.getTime() + 60_000),
     });
     expect(adapter.submitCalls).toBe(1);
-    gateway.ledger.markStatus(intent.userId, intent.idempotencyKey, "submitting");
+    const entry = gateway.ledger.get(intent.userId, intent.idempotencyKey)!;
+    entry.status = "submitting";
     const reconciled = await gateway.reconcileSubmittingOrders(
       intent.userId,
       new Date(NOW.getTime() + 120_000),
@@ -228,7 +229,8 @@ describe("order gateway", () => {
     const intent = validPutIntent();
     const pending = await gateway.requestOrder(intent, validContext(), NOW);
     gateway.approvals.approve(pending.approvalId!, "user-a", new Date(NOW.getTime() + 60_000));
-    gateway.ledger.markStatus("user-a", intent.idempotencyKey, "submitting");
+    gateway.ledger.markStatus("user-a", intent.idempotencyKey, "approved", "pending_approval");
+    gateway.ledger.markStatus("user-a", intent.idempotencyKey, "submitting", "approved");
     const result = await gateway.submitApprovedOrder({
       userId: "user-a",
       approvalId: pending.approvalId!,

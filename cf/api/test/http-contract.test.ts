@@ -245,9 +245,17 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     expect(approved.status).toBe(409);
   });
 
-  it("re-bounds the limit price from the fresh submit quote", async () => {
+  it("stores the server limit on the proposal and refuses a worse fresh sell quote", async () => {
     const queued = await queue("submit-rebind");
-    const pending = (await queued.json()) as { approval_id: string };
+    const pending = (await queued.json()) as { approval_id: string; limit_price: number };
+    expect(pending.limit_price).toBe(1.24);
+    const ordersBefore = await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("submit-rebind"),
+    });
+    const listedBefore = (await ordersBefore.json()) as {
+      orders: Array<{ limitPrice: number }>;
+    };
+    expect(listedBefore.orders[0]?.limitPrice).toBe(1.24);
     const approved = await SELF.fetch(
       `https://example.com/api/approvals/${pending.approval_id}/approve`,
       {
@@ -258,10 +266,36 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
         }),
       },
     );
+    expect(approved.status).toBe(409);
+    expect(((await approved.json()) as { error: string }).error).toMatch(/approved sell limit|fail closed/);
+  });
+
+  it("sends a better fresh sell limit and persists the sent price", async () => {
+    const queued = await queue("submit-better");
+    const pending = (await queued.json()) as { approval_id: string; limit_price: number };
+    expect(pending.limit_price).toBe(1.24);
+    const approved = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("submit-better", {
+          "X-Wheel-Test-Quote-Bid": "1.30",
+          "X-Wheel-Test-Quote-Ask": "1.32",
+        }),
+      },
+    );
     expect(approved.status).toBe(200);
     const body = (await approved.json()) as { status: string; limit_price: number };
     expect(body.status).toBe("submitted");
-    expect(body.limit_price).toBe(1.1);
+    expect(body.limit_price).toBe(1.3);
+    const orders = await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("submit-better"),
+    });
+    const listed = (await orders.json()) as {
+      orders: Array<{ limitPrice: number; sentLimitPrice: number }>;
+    };
+    expect(listed.orders[0]?.limitPrice).toBe(1.24);
+    expect(listed.orders[0]?.sentLimitPrice).toBe(1.3);
   });
 
   it("caps client screening buying power at the account budget", async () => {
@@ -395,7 +429,7 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       nowIso: NOW,
     });
     const slow = { "X-Wheel-Test-Slow-Open-Orders": "40" };
-    await Promise.all([
+    const submits = await Promise.all([
       SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
         method: "POST",
         headers: headers("concurrent-submit", slow),
@@ -405,12 +439,22 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
         headers: headers("concurrent-submit", slow),
       }),
     ]);
+    const submitBodies = await Promise.all(
+      submits.map(async (row) => (await row.json()) as { status: string }),
+    );
+    expect(submitBodies.filter((row) => row.status === "submitted")).toHaveLength(1);
     const orders = await SELF.fetch("https://example.com/api/orders", {
       headers: headers("concurrent-submit"),
     });
-    const listed = (await orders.json()) as { orders: Array<{ status: string }> };
-    expect(listed.orders.filter((row) => row.status === "submitted").length).toBeLessThanOrEqual(1);
-    expect(listed.orders.filter((row) => row.status === "submitted").length).not.toBe(2);
+    const listed = (await orders.json()) as {
+      orders: Array<{ status: string; brokerOrderId?: string | null }>;
+    };
+    expect(
+      listed.orders.filter((row) =>
+        ["submitted", "accepted", "partially_filled"].includes(row.status),
+      ),
+    ).toHaveLength(1);
+    expect(listed.orders.filter((row) => row.brokerOrderId).length).toBe(1);
   });
 
   it("reconciles a fill so the contract count is the position only", async () => {
@@ -445,14 +489,9 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       { method: "POST", headers: headers("close-reopen") },
     );
     expect(((await closeSubmit.json()) as { status: string }).status).toBe("submitted");
-    const again = await queue(
-      "close-reopen",
-      {},
-      {
-        "X-Wheel-Test-Close-Symbol": "AAPL260717P00050000",
-        "X-Wheel-Test-Fill-Orders": "1",
-      },
-    );
+    const stillHeld = await queue("close-reopen");
+    expect(((await stillHeld.json()) as { status: string }).status).toBe("rejected");
+    const again = await queue("close-reopen", {}, { "X-Wheel-Test-Fill-Orders": "1" });
     const againBody = (await again.json()) as { status: string; reasons?: string[] };
     expect(againBody.status, (againBody.reasons ?? []).join(",")).toBe("pending_approval");
   });
@@ -488,6 +527,77 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       },
     );
     expect(submitted.status).toBe(409);
+  });
+
+  it("refuses a worse buy-to-close quote and accepts a better one", async () => {
+    const queued = await queue("close-limit");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+      method: "POST",
+      headers: headers("close-limit"),
+    });
+    await queue("close-limit", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    const closed = await queue("close-limit", { choice: "close_position" });
+    const closePending = (await closed.json()) as { approval_id: string; limit_price: number };
+    expect(closePending.limit_price).toBe(1.26);
+    const worse = await SELF.fetch(
+      `https://example.com/api/approvals/${closePending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("close-limit", {
+          "X-Wheel-Test-Quote-Bid": "1.38",
+          "X-Wheel-Test-Quote-Ask": "1.40",
+        }),
+      },
+    );
+    expect(worse.status).toBe(409);
+    expect(((await worse.json()) as { error: string }).error).toMatch(/approved buy limit|fail closed/);
+    const better = await SELF.fetch(
+      `https://example.com/api/approvals/${closePending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("close-limit", {
+          "X-Wheel-Test-Quote-Bid": "1.18",
+          "X-Wheel-Test-Quote-Ask": "1.20",
+        }),
+      },
+    );
+    expect(better.status).toBe(200);
+    expect(((await better.json()) as { limit_price: number }).limit_price).toBe(1.2);
+  });
+
+  it("keeps filled opening notional on the NY trade date after a close", async () => {
+    const approve = (userId: string, approvalId: string) =>
+      SELF.fetch(`https://example.com/api/approvals/${approvalId}/approve`, {
+        method: "POST",
+        headers: headers(userId),
+      });
+    const first = await queue("daily-cap");
+    await approve("daily-cap", ((await first.json()) as { approval_id: string }).approval_id);
+    await queue("daily-cap", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    const closeOne = await queue("daily-cap", { choice: "close_position" });
+    await approve("daily-cap", ((await closeOne.json()) as { approval_id: string }).approval_id);
+    const second = await queue("daily-cap", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    const secondBody = (await second.json()) as { status: string; approval_id: string };
+    expect(secondBody.status).toBe("pending_approval");
+    await approve("daily-cap", secondBody.approval_id);
+    await queue("daily-cap", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    const closeTwo = await queue("daily-cap", { choice: "close_position" });
+    await approve("daily-cap", ((await closeTwo.json()) as { approval_id: string }).approval_id);
+    await queue("daily-cap", { choice: "close_position" }, { "X-Wheel-Test-Fill-Orders": "1" });
+    const third = await queue("daily-cap");
+    const thirdBody = (await third.json()) as { status: string; reasons?: string[] };
+    expect(thirdBody.status).toBe("rejected");
+    expect((thirdBody.reasons ?? []).join(" ")).toMatch(/daily notional/);
+    const nextDay = await SELF.fetch("https://example.com/api/proposals", {
+      method: "POST",
+      headers: {
+        ...headers("daily-cap"),
+        "X-Wheel-Test-Now": "2026-06-16T14:00:00Z",
+      },
+      body: JSON.stringify({ underlying: "AAPL", choice: "sell_put" }),
+    });
+    expect(((await nextDay.json()) as { status: string }).status).toBe("pending_approval");
   });
 
   it("rejects a free-form order POST", async () => {

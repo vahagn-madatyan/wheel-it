@@ -87,7 +87,6 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       limitPrice,
     };
     this.orders.set(clientOrderId, order);
-    this.positions = this.positions.filter((pos) => pos.symbol !== symbol);
     return order;
   }
 
@@ -129,6 +128,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
         });
       }
     }
+    this.positions = this.positions.filter((pos) => Number(pos.qty) !== 0);
   }
 
   closeHeldOption(symbol: string): void {

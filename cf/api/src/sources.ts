@@ -2,6 +2,7 @@ import type { BrokerAdapter, BrokerOrder, BrokerPosition } from "./broker/types"
 import type { EarningsProvider } from "./earnings";
 import type { LedgerEntry, OrderLedger } from "./ledger/memory";
 import type { OrderIntent, RiskContext } from "./risk/engine";
+import { NY_TZ } from "./calendar/market";
 import { parseContract } from "./wheel/state";
 
 export class MissingRiskSource extends Error {
@@ -27,6 +28,17 @@ const TERMINAL_LEDGER = new Set([
   "expired",
   "canceled",
   "cancelled",
+  "filled",
+  "failed",
+]);
+
+const DAILY_NOTIONAL_STATUSES = new Set([
+  "pending_approval",
+  "approved",
+  "submitting",
+  "submitted",
+  "accepted",
+  "partially_filled",
   "filled",
 ]);
 const TERMINAL_BROKER = new Set([
@@ -55,11 +67,22 @@ interface WorkingOrder {
   notional: number;
 }
 
+export function nyTradeDate(moment: Date): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: NY_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(moment);
+}
+
 export function collectExposure(input: {
   positions: BrokerPosition[];
   ledger: LedgerEntry[];
   openOrders: BrokerOrder[];
   excludeClientOrderId?: string;
+  now?: Date;
+  countPendingApprovals?: boolean;
 }): {
   openPositions: number;
   contractsOnUnderlying: (underlying: string) => number;
@@ -83,6 +106,12 @@ export function collectExposure(input: {
       continue;
     }
     if (!isWorkingLedgerStatus(entry.status)) {
+      continue;
+    }
+    if (
+      input.countPendingApprovals === false &&
+      (entry.status === "pending_approval" || entry.status === "approved")
+    ) {
       continue;
     }
     const matched =
@@ -149,10 +178,63 @@ export function collectExposure(input: {
         .reduce((sum, order) => sum + Math.abs(order.qty), 0);
       return brokerContracts + workingContracts;
     },
-    dailyNotionalUsed:
-      open.reduce((sum, pos) => sum + positionNotional(pos), 0) +
-      workingOrders.reduce((sum, order) => sum + order.notional, 0),
+    dailyNotionalUsed: dailyNotionalFromLedger(input),
   };
+}
+
+function dailyNotionalFromLedger(input: {
+  ledger: LedgerEntry[];
+  openOrders: BrokerOrder[];
+  excludeClientOrderId?: string;
+  now?: Date;
+  countPendingApprovals?: boolean;
+}): number {
+  const today = input.now ? nyTradeDate(input.now) : null;
+  const seen = new Set<string>();
+  let used = 0;
+  for (const entry of input.ledger) {
+    if (entry.clientOrderId === input.excludeClientOrderId) {
+      continue;
+    }
+    if (entry.intentType === "close_position" || entry.intentType === "liquidate") {
+      continue;
+    }
+    if (!DAILY_NOTIONAL_STATUSES.has(entry.status)) {
+      continue;
+    }
+    if (
+      input.countPendingApprovals === false &&
+      (entry.status === "pending_approval" || entry.status === "approved")
+    ) {
+      continue;
+    }
+    if (today && nyTradeDate(entry.createdAt) !== today) {
+      continue;
+    }
+    const qty = Math.abs(entry.qty);
+    used += orderNotional(entry.symbol, qty) || entry.notional;
+    seen.add(entry.clientOrderId);
+    if (entry.brokerOrderId) {
+      seen.add(`broker:${entry.brokerOrderId}`);
+    }
+  }
+  for (const order of input.openOrders) {
+    if (order.clientOrderId && order.clientOrderId === input.excludeClientOrderId) {
+      continue;
+    }
+    if (isTerminalBrokerStatus(order.status)) {
+      continue;
+    }
+    const key = order.clientOrderId || `broker:${order.brokerOrderId}`;
+    if (!key || seen.has(key) || (order.brokerOrderId && seen.has(`broker:${order.brokerOrderId}`))) {
+      continue;
+    }
+    if (order.side.toLowerCase() !== "sell") {
+      continue;
+    }
+    used += orderNotional(order.symbol, Math.abs(Number(order.qty)));
+  }
+  return used;
 }
 
 export async function buildServerRiskInputs(input: {
@@ -162,6 +244,7 @@ export async function buildServerRiskInputs(input: {
   ledger: OrderLedger;
   budget: number;
   now: Date;
+  countPendingApprovals?: boolean;
 }): Promise<{ intent: OrderIntent; context: RiskContext }> {
   const quote = await input.adapter.getQuote(input.request.symbol);
   if (
@@ -222,6 +305,10 @@ export async function buildServerRiskInputs(input: {
     ledger: input.ledger.listForUser(input.request.userId),
     openOrders,
     excludeClientOrderId: input.request.idempotencyKey,
+    now: input.now,
+    ...(input.countPendingApprovals === undefined
+      ? {}
+      : { countPendingApprovals: input.countPendingApprovals }),
   });
   const notional = 100 * Number(strike ?? 0);
   const intent: OrderIntent = {
@@ -263,14 +350,6 @@ function underlyingOf(symbol: string): string {
     return parseContract(symbol).underlying;
   } catch {
     return symbol;
-  }
-}
-
-function positionNotional(pos: { symbol: string; qty: number; avgEntryPrice: number }): number {
-  try {
-    return 100 * parseContract(pos.symbol).strike * Math.abs(Number(pos.qty));
-  } catch {
-    return Math.abs(Number(pos.qty)) * Number(pos.avgEntryPrice);
   }
 }
 

@@ -1,3 +1,39 @@
+export class IllegalLedgerTransition extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "IllegalLedgerTransition";
+  }
+}
+
+const ALLOWED_TRANSITIONS: Record<string, string[]> = {
+  pending_approval: ["approved", "rejected", "expired"],
+  approved: ["submitting", "rejected", "expired"],
+  submitting: [
+    "submitted",
+    "failed",
+    "accepted",
+    "partially_filled",
+    "filled",
+    "canceled",
+    "cancelled",
+    "expired",
+    "rejected",
+  ],
+  submitted: ["accepted", "partially_filled", "filled", "canceled", "cancelled", "expired", "rejected"],
+  accepted: ["partially_filled", "filled", "canceled", "cancelled", "expired", "rejected"],
+  partially_filled: ["filled", "canceled", "cancelled", "expired", "rejected"],
+};
+
+export function assertLedgerTransition(from: string, to: string): void {
+  if (from === to) {
+    return;
+  }
+  const allowed = ALLOWED_TRANSITIONS[from] ?? [];
+  if (!allowed.includes(to)) {
+    throw new IllegalLedgerTransition(`illegal ledger transition ${from} -> ${to}`);
+  }
+}
+
 export class DuplicateClientOrderId extends Error {
   constructor(message: string) {
     super(message);
@@ -14,6 +50,8 @@ export interface LedgerEntry {
   qty: number;
   filledQty?: number;
   notional: number;
+  limitPrice?: number | null;
+  sentLimitPrice?: number | null;
   status: string;
   createdAt: Date;
   submittedAt?: Date | null;
@@ -75,14 +113,26 @@ export class OrderLedger {
     if (entry.status === "submitted") {
       return entry;
     }
+    assertLedgerTransition(entry.status, "submitted");
     entry.status = "submitted";
     entry.brokerOrderId = brokerOrderId;
     entry.submittedAt = submittedAt;
     return entry;
   }
 
-  markStatus(userId: string, clientOrderId: string, status: string): LedgerEntry {
+  markStatus(
+    userId: string,
+    clientOrderId: string,
+    status: string,
+    expectedFrom?: string,
+  ): LedgerEntry {
     const entry = this.require(userId, clientOrderId);
+    if (expectedFrom && entry.status !== expectedFrom) {
+      throw new IllegalLedgerTransition(
+        `expected ${expectedFrom} but ledger is ${entry.status}`,
+      );
+    }
+    assertLedgerTransition(entry.status, status);
     entry.status = status;
     return entry;
   }
