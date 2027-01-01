@@ -1,0 +1,27 @@
+title = "wheel-it"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake keys used by unit tests and planning notes"
+paths = [
+  '''(^|/)tests/''',
+  '''(^|/)apps/api/tests/''',
+  '''(^|/)cf/api/test/''',
+  '''(^|/)\.planning/''',
+  '''(^|/)apps/web/\.next/''',
+  '''(^|/)apps/web/node_modules/''',
+  '''(^|/)artifacts/''',
+  '''(^|/)\.venv/''',
+]
+regexes = [
+  '''test-key[A-Za-z0-9-]*''',
+  '''fake-key''',
+  '''explicit-key''',
+  '''explicit-secret''',
+  '''test-secret''',
+  '''verify-fake-(key|secret)-user-[ab]''',
+  '''local-supabase-jwt-secret''',
+  '''local-anon-key''',
+]

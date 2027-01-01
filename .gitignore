@@ -59,3 +59,8 @@ tmp/
 
 # ── GSD baseline (auto-generated) ──
 .gsd
+
+cf/**/.dev.vars
+cf/**/.wrangler/
+cf/**/dist/
+.dev.vars

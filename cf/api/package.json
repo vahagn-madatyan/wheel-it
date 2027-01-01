@@ -1,0 +1,20 @@
+{
+  "name": "@wheel-it/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "tsc --noEmit --pretty false && node ./scripts/lint-broker-guard.mjs",
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "vitest run --config vitest.config.ts && vitest run --config vitest.node.config.ts",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "dev": "wrangler dev --local"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.23.0",
+    "@cloudflare/workers-types": "4.20260702.1",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.0",
+    "wrangler": "4.177.0"
+  }
+}
