@@ -19,7 +19,9 @@ from core.broker.fake import FakeBrokerAdapter
 from core.kill_switch import KillSwitchRegistry
 from core.ledger import OrderLedger
 from core.order_gateway import GatewayResult, OrderGateway
+from core.broker.base import BrokerPosition
 from core.risk_engine import OrderIntent, RiskContext, RiskEngine
+from core.utils import parse_option_symbol
 
 STATE_PATH = Path("logs/gateway_state.json")
 
@@ -47,6 +49,44 @@ def build_cli_gateway(paper: bool = True) -> OrderGateway:
         kill_switches=KillSwitchRegistry(),
         config=DEFAULT_RISK_CONFIG,
     )
+
+
+def broker_positions_from_client(positions) -> list[BrokerPosition]:
+    """Normalize BrokerClient positions for the CLI gateway adapter."""
+    converted: list[BrokerPosition] = []
+    for pos in positions:
+        converted.append(
+            BrokerPosition(
+                symbol=str(pos.symbol),
+                qty=float(pos.qty),
+                asset_class=str(getattr(pos, "asset_class", "")),
+                avg_entry_price=float(getattr(pos, "avg_entry_price", 0) or 0),
+            )
+        )
+    return converted
+
+
+def sync_cli_positions(gateway: OrderGateway, positions) -> list[BrokerPosition]:
+    """Copy live broker positions onto the CLI fake adapter before queueing."""
+    converted = broker_positions_from_client(positions)
+    setter = getattr(gateway.adapter, "set_positions", None)
+    if setter is not None:
+        setter(converted)
+    return converted
+
+
+def contracts_on_underlying(positions, underlying: str) -> int:
+    """Count open option contracts for one underlying."""
+    count = 0
+    for pos in positions:
+        symbol = str(pos.symbol)
+        try:
+            parsed_underlying, _right, _strike = parse_option_symbol(symbol)
+        except ValueError:
+            continue
+        if parsed_underlying == underlying:
+            count += abs(int(float(pos.qty)))
+    return count
 
 
 def default_risk_context(

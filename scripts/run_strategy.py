@@ -28,12 +28,15 @@ from core.broker_client import BrokerClient
 from core.cli_gateway import (
     build_cli_gateway,
     call_intent,
+    contracts_on_underlying,
     default_risk_context,
     liquidation_intent,
     persist_pending,
     put_intent,
+    sync_cli_positions,
     utcnow,
 )
+from core.utils import parse_option_symbol
 from core.state_manager import update_state, calculate_risk
 from wheel_logging.logger_setup import setup_logger
 from wheel_logging.strategy_logger import StrategyLogger
@@ -81,6 +84,14 @@ def lookup_earnings_date(symbol: str) -> Optional[date]:
         return client.earnings_for_symbol(symbol, lookahead_days=90)
     except Exception:
         return None
+
+
+def _underlying_of(symbol: str) -> str:
+    try:
+        underlying, _right, _strike = parse_option_symbol(symbol)
+    except ValueError:
+        return symbol
+    return underlying
 
 
 def read_daily_pnl(client) -> Optional[float]:
@@ -266,6 +277,7 @@ def run(
             "No position is closed until a human approves."
         )
         positions = client.get_positions()
+        sync_cli_positions(gateway, positions)
         for position in positions:
             intent = liquidation_intent(
                 user_id=CLI_USER_ID,
@@ -276,7 +288,9 @@ def run(
             )
             context = default_risk_context(
                 open_positions=len(positions),
-                contracts_on_symbol=0,
+                contracts_on_symbol=contracts_on_underlying(
+                    positions, _underlying_of(position.symbol)
+                ),
                 daily_notional_used=0.0,
                 budget_remaining=trading_budget,
                 daily_pnl=daily_pnl,
@@ -287,6 +301,7 @@ def run(
         return
 
     positions = client.get_positions()
+    sync_cli_positions(gateway, positions)
     strat_logger.add_current_positions(positions)
 
     current_risk = calculate_risk(positions)
@@ -346,7 +361,9 @@ def run(
                 )
                 context = default_risk_context(
                     open_positions=open_positions,
-                    contracts_on_symbol=0,
+                    contracts_on_symbol=contracts_on_underlying(
+                        positions, best.underlying
+                    ),
                     daily_notional_used=daily_notional_used,
                     budget_remaining=trading_budget,
                     daily_pnl=daily_pnl,
@@ -426,7 +443,9 @@ def run(
             )
             context = default_risk_context(
                 open_positions=open_positions,
-                contracts_on_symbol=0,
+                contracts_on_symbol=contracts_on_underlying(
+                    positions, rec.underlying
+                ),
                 daily_notional_used=daily_notional_used,
                 budget_remaining=remaining_bp,
                 daily_pnl=daily_pnl,

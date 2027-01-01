@@ -5,8 +5,13 @@ from datetime import timedelta
 import pytest
 
 from config.risk import RiskConfig
-from core.broker.alpaca import AlpacaBrokerAdapter, LiveTradingDisabled
+from unittest.mock import MagicMock
+
+from core.broker.alpaca import AlpacaBrokerAdapter, LiveTradingDisabled, UnknownOrderSide
+from core.broker.base import BrokerPosition, SubmitOrderRequest
+from core.cli_gateway import call_intent, liquidation_intent
 from core.order_gateway import OrderGateway, OrderGatewayError
+from core.risk_engine import OrderIntent
 from tests.phase0_helpers import NOW, make_gateway, valid_context, valid_put_intent
 
 
@@ -213,6 +218,147 @@ def test_submitting_row_is_reconciled_without_resubmit():
     assert reconciled[0].status == "submitted"
     assert adapter.submit_calls == 1
     assert gateway.ledger.get(intent.user_id, intent.idempotency_key).status == "submitted"
+
+
+def _call_intent(**overrides):
+    intent = call_intent(
+        user_id="user-a",
+        account_id="acct-a",
+        symbol="AAPL260717C00150000",
+        underlying="AAPL",
+        strike=50.0,
+        delta=0.20,
+        earnings_date=valid_put_intent().earnings_date,
+        quote_timestamp=valid_put_intent().quote_timestamp,
+        idempotency_key="call-1",
+    )
+    if overrides:
+        data = intent.__dict__.copy()
+        data.update(overrides)
+        return OrderIntent(**data)
+    return intent
+
+
+def _liquidation(symbol="AAPL260717P00150000", **overrides):
+    intent = liquidation_intent(
+        user_id="user-a",
+        account_id="acct-a",
+        symbol=symbol,
+        quote_timestamp=valid_put_intent().quote_timestamp,
+        idempotency_key="liq-1",
+    )
+    if overrides:
+        data = intent.__dict__.copy()
+        data.update(overrides)
+        return OrderIntent(**data)
+    return intent
+
+
+def test_sell_put_rejects_a_call_symbol():
+    gateway, adapter = make_gateway()
+    intent = valid_put_intent(symbol="AAPL260717C00150000")
+    result = gateway.request_order(intent, valid_context(), now=NOW)
+    assert result.status == "rejected"
+    assert any("put OCC symbol" in reason for reason in result.reasons or [])
+    assert adapter.submit_calls == 0
+
+
+def test_close_of_unheld_position_rejected_at_request_and_submit():
+    gateway, adapter = make_gateway()
+    intent = _liquidation()
+    requested = gateway.request_order(intent, valid_context(), now=NOW)
+    assert requested.status == "rejected"
+    assert any("open position" in reason for reason in requested.reasons or [])
+    assert adapter.close_calls == 0
+
+    adapter.set_positions(
+        [BrokerPosition(symbol=intent.symbol, qty=-1, asset_class="us_option")]
+    )
+    pending = gateway.request_order(
+        _liquidation(idempotency_key="liq-2"), valid_context(), now=NOW
+    )
+    assert pending.status == "pending_approval"
+    gateway.approvals.approve(pending.approval_id, user_id="user-a", now=NOW)
+    gateway.ledger.mark_status("user-a", "liq-2", "approved")
+    adapter.set_positions([])
+    submitted = gateway.submit_approved_order(
+        user_id="user-a",
+        approval_id=pending.approval_id,
+        intent=_liquidation(idempotency_key="liq-2"),
+        context=valid_context(),
+        now=NOW,
+    )
+    assert submitted.status == "rejected"
+    assert any("open position" in reason for reason in submitted.reasons or [])
+    assert adapter.close_calls == 0
+
+
+def test_position_closed_between_approve_and_submit_is_refused():
+    gateway, adapter = make_gateway()
+    intent = _liquidation()
+    adapter.set_positions(
+        [BrokerPosition(symbol=intent.symbol, qty=-1, asset_class="us_option")]
+    )
+    pending = gateway.request_order(intent, valid_context(), now=NOW)
+    assert pending.status == "pending_approval"
+    gateway.approvals.approve(pending.approval_id, user_id="user-a", now=NOW)
+    gateway.ledger.mark_status("user-a", intent.idempotency_key, "approved")
+    adapter.set_positions([])
+    result = gateway.submit_approved_order(
+        user_id="user-a",
+        approval_id=pending.approval_id,
+        intent=intent,
+        context=valid_context(),
+        now=NOW,
+    )
+    assert result.status == "rejected"
+    assert adapter.close_calls == 0
+    assert gateway.ledger.get("user-a", intent.idempotency_key).status == "approved"
+
+
+def test_unknown_side_raises_and_does_not_buy():
+    trade_client = MagicMock()
+    adapter = AlpacaBrokerAdapter(
+        "k", "s", paper=True, trade_client=trade_client
+    )
+    with pytest.raises(UnknownOrderSide, match="unknown order side"):
+        adapter.submit_order(
+            SubmitOrderRequest(
+                symbol="AAPL260717P00150000",
+                qty=1,
+                side="close",
+                client_order_id="bad-side",
+            )
+        )
+    trade_client.submit_order.assert_not_called()
+
+
+def test_liquidation_refused_at_request_when_kill_switch_tripped():
+    gateway, adapter = make_gateway()
+    intent = _liquidation()
+    adapter.set_positions(
+        [BrokerPosition(symbol=intent.symbol, qty=-1, asset_class="us_option")]
+    )
+    gateway.kill_switches.trip_account(intent.account_id, "manual halt")
+    result = gateway.request_order(intent, valid_context(), now=NOW)
+    assert result.status == "rejected"
+    assert any("kill switch" in reason.lower() for reason in result.reasons or [])
+    assert adapter.close_calls == 0
+    assert gateway.ledger.get("user-a", intent.idempotency_key) is None
+
+
+def test_sell_call_requires_covering_shares():
+    gateway, adapter = make_gateway()
+    intent = _call_intent()
+    missing = gateway.request_order(intent, valid_context(), now=NOW)
+    assert missing.status == "rejected"
+    adapter.set_positions(
+        [BrokerPosition(symbol="AAPL", qty=100, asset_class="us_equity")]
+    )
+    queued = gateway.request_order(
+        _call_intent(idempotency_key="call-2"), valid_context(), now=NOW
+    )
+    assert queued.status == "pending_approval"
 
 
 def test_submitting_row_without_broker_order_is_not_resubmitted():

@@ -19,6 +19,11 @@ from core.kill_switch import KillSwitchRegistry, KillSwitchTripped
 from core.ledger import LedgerEntry, OrderLedger
 from core.market_hours import to_ny
 from core.risk_engine import OrderIntent, RiskContext, RiskEngine
+from core.utils import parse_option_symbol
+
+OPENING_INTENTS = {"sell_put", "sell_call"}
+CLOSING_INTENTS = {"liquidate", "close_position"}
+SHARES_PER_CONTRACT = 100
 
 
 class OrderGatewayError(RuntimeError):
@@ -65,8 +70,7 @@ class OrderGateway:
         current = now or datetime.now(timezone.utc)
         self._assert_mode(intent, context)
         try:
-            if intent.intent_type in {"sell_put", "sell_call"}:
-                self.kill_switches.assert_clear(intent.account_id)
+            self.kill_switches.assert_clear(intent.account_id)
         except KillSwitchTripped as exc:
             return GatewayResult(
                 status="rejected",
@@ -79,6 +83,10 @@ class OrderGateway:
             if existing.status == "submitting":
                 return self._reconcile_entry(existing, current)
             return self._replay(existing)
+
+        shape_reasons = self._intent_shape_reasons(intent)
+        if shape_reasons:
+            return self._reject_request(intent, current, shape_reasons)
 
         decision = self.risk_engine.evaluate(intent, context)
         if not decision.allowed:
@@ -226,6 +234,15 @@ class OrderGateway:
         self._assert_mode(intent, context)
         self._assert_kill_switch_clear(intent.account_id)
 
+        shape_reasons = self._intent_shape_reasons(intent)
+        if shape_reasons:
+            return GatewayResult(
+                status="rejected",
+                client_order_id=intent.idempotency_key,
+                approval_id=approval.approval_id,
+                reasons=shape_reasons,
+            )
+
         decision = self.risk_engine.evaluate(intent, context)
         if not decision.allowed:
             if any("daily-loss" in r for r in decision.reasons):
@@ -324,6 +341,122 @@ class OrderGateway:
             reasons=list(entry.reject_reasons) or None,
             idempotent_replay=True,
         )
+
+    def _reject_request(
+        self, intent: OrderIntent, now: datetime, reasons: list[str]
+    ) -> GatewayResult:
+        entry = LedgerEntry(
+            client_order_id=intent.idempotency_key,
+            user_id=intent.user_id,
+            account_id=intent.account_id,
+            symbol=intent.symbol,
+            intent_type=intent.intent_type,
+            qty=intent.qty,
+            notional=intent.notional,
+            status="rejected",
+            created_at=now,
+            reject_reasons=list(reasons),
+        )
+        self.ledger.reserve(entry)
+        return GatewayResult(
+            status="rejected",
+            client_order_id=intent.idempotency_key,
+            reasons=list(reasons),
+        )
+
+    def _intent_shape_reasons(self, intent: OrderIntent) -> list[str]:
+        """Reject intents the caller is not allowed to choose.
+
+        Opening orders must match the OCC right and sell side. Covered calls
+        also need enough underlying shares. Closes must name an open broker
+        position and cannot exceed the held quantity. Re-read at submit.
+        """
+        reasons: list[str] = []
+        if intent.qty <= 0:
+            reasons.append("quantity must be positive")
+
+        if intent.intent_type in OPENING_INTENTS:
+            reasons.extend(self._opening_shape_reasons(intent))
+        elif intent.intent_type in CLOSING_INTENTS:
+            reasons.extend(self._closing_shape_reasons(intent))
+        else:
+            reasons.append(f"unknown intent_type: {intent.intent_type}")
+        return reasons
+
+    def _opening_shape_reasons(self, intent: OrderIntent) -> list[str]:
+        reasons: list[str] = []
+        if intent.side != "sell":
+            reasons.append(
+                f"{intent.intent_type} requires side 'sell', got {intent.side!r}"
+            )
+        try:
+            underlying, right, _strike = parse_option_symbol(intent.symbol)
+        except ValueError:
+            reasons.append(f"{intent.intent_type} requires an OCC option symbol")
+            return reasons
+        expected_right = "P" if intent.intent_type == "sell_put" else "C"
+        if right != expected_right:
+            reasons.append(
+                f"{intent.intent_type} requires a "
+                f"{'put' if expected_right == 'P' else 'call'} OCC symbol"
+            )
+        if intent.underlying and intent.underlying != underlying:
+            reasons.append("symbol underlying does not match intent underlying")
+        if intent.intent_type == "sell_call":
+            shares = self._long_shares(underlying)
+            covered = self._short_call_contracts(underlying)
+            needed = SHARES_PER_CONTRACT * (intent.qty + covered)
+            if shares < needed:
+                reasons.append(
+                    "sell_call requires enough underlying shares to cover the call"
+                )
+        return reasons
+
+    def _closing_shape_reasons(self, intent: OrderIntent) -> list[str]:
+        held = self._held_qty(intent.symbol)
+        if held <= 0:
+            return [
+                f"{intent.intent_type} requires an open position in {intent.symbol}"
+            ]
+        if intent.qty > held:
+            return [
+                f"{intent.intent_type} qty {intent.qty} exceeds held qty {held:g}"
+            ]
+        return []
+
+    def _positions(self):
+        return list(self.adapter.get_positions())
+
+    def _held_qty(self, symbol: str) -> float:
+        held = 0.0
+        for pos in self._positions():
+            if pos.symbol == symbol:
+                held += abs(float(pos.qty))
+        return held
+
+    def _long_shares(self, underlying: str) -> float:
+        shares = 0.0
+        for pos in self._positions():
+            if pos.symbol != underlying:
+                continue
+            try:
+                parse_option_symbol(pos.symbol)
+            except ValueError:
+                qty = float(pos.qty)
+                if qty > 0:
+                    shares += qty
+        return shares
+
+    def _short_call_contracts(self, underlying: str) -> float:
+        contracts = 0.0
+        for pos in self._positions():
+            try:
+                parsed_underlying, right, _strike = parse_option_symbol(pos.symbol)
+            except ValueError:
+                continue
+            if parsed_underlying == underlying and right == "C" and float(pos.qty) < 0:
+                contracts += abs(float(pos.qty))
+        return contracts
 
     def _assert_mode(self, intent: OrderIntent, context: RiskContext) -> None:
         if self.config.paper_only and (not intent.paper or not self.adapter.paper):

@@ -22,6 +22,19 @@ class LiveTradingDisabled(RuntimeError):
     """Raised when a live Alpaca client is requested without opt-in."""
 
 
+class UnknownOrderSide(ValueError):
+    """Raised when an order side is not exactly buy or sell."""
+
+
+def _alpaca_side(side: str) -> OrderSide:
+    normalized = side.lower()
+    if normalized == "sell":
+        return OrderSide.SELL
+    if normalized == "buy":
+        return OrderSide.BUY
+    raise UnknownOrderSide(f"unknown order side: {side}")
+
+
 class TradingClientSigned(UserAgentMixin, TradingClient):
     pass
 
@@ -58,7 +71,7 @@ class AlpacaBrokerAdapter:
         return self._paper
 
     def submit_order(self, request: SubmitOrderRequest) -> BrokerOrder:
-        side = OrderSide.SELL if request.side.lower() == "sell" else OrderSide.BUY
+        side = _alpaca_side(request.side)
         req = MarketOrderRequest(
             symbol=request.symbol,
             qty=request.qty,
