@@ -50,7 +50,7 @@ python - <<'PY'
 import asyncio, os, asyncpg
 from pathlib import Path
 root = Path("apps/api/migrations")
-files = [root / "000_local_standin.sql", *sorted(root.glob("00[1-9]_*.sql"))]
+files = [root / "000_local_standin.sql", root / "003_order_ledger_filled_at.sql"]
 async def main():
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     for path in files:
