@@ -113,6 +113,7 @@ def _order_payload(
     qty: float,
     side: str,
     status: str = "filled",
+    limit_price: Optional[float] = None,
 ) -> dict[str, Any]:
     now = _now()
     return {
@@ -131,6 +132,7 @@ def _order_payload(
         "order_class": "simple",
         "time_in_force": "day",
         "status": status,
+        "limit_price": None if limit_price is None else str(limit_price),
         "extended_hours": False,
         "asset_class": "us_option" if len(symbol) > 10 else "us_equity",
     }
@@ -233,6 +235,7 @@ async def submit_order(
         qty=qty,
         side=side,
         status="accepted" if HOLD_FILLS else "filled",
+        limit_price=float(body["limit_price"]),
     )
     if HOLD_FILLS:
         payload["filled_qty"] = "0"

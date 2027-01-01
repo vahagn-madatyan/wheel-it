@@ -19,8 +19,10 @@ from apps.api.services.proposals import (
     build_close_proposal,
     proposal_to_dict,
 )
+from apps.api.services.profiles import ensure_profile
 from apps.api.services.trading import (
     MissingRiskInput,
+    account_budget,
     broker_context,
     apply_reserved_exposure,
     fake_assignment_allowed,
@@ -37,6 +39,7 @@ from apps.api.services.trading import (
 from core.approval import ApprovalError
 from core.broker.endpoints import LiveEndpointRefused
 from core.order_gateway import OrderGatewayError
+from config.risk import DEFAULT_RISK_CONFIG
 from core.risk_engine import OrderIntent
 
 router = APIRouter(prefix="/api", tags=["trading"])
@@ -76,7 +79,19 @@ def _serialize_entry(row) -> dict:
         "approval_id": str(row["approval_id"]) if row["approval_id"] else None,
         "broker_order_id": row["broker_order_id"],
         "reject_reasons": row["reject_reasons"],
+        "limit_price": _payload_limit(row),
     }
+
+
+def _payload_limit(row):
+    payload = row["intent_payload"] if "intent_payload" in row.keys() else None
+    if isinstance(payload, str):
+        import json
+
+        payload = json.loads(payload)
+    if isinstance(payload, dict):
+        return payload.get("limit_price")
+    return None
 
 
 def _proposal_store(request: Request):
@@ -302,7 +317,7 @@ async def list_orders(
     rows = await db.fetch(
         """
         SELECT client_order_id, symbol, intent_type, qty, notional, status,
-               approval_id, broker_order_id, reject_reasons
+               approval_id, broker_order_id, reject_reasons, intent_payload
         FROM order_ledger WHERE user_id = $1
         ORDER BY created_at DESC
         """,
@@ -393,6 +408,68 @@ async def reject_order(
     return {"status": "rejected", "approval_id": approval_id}
 
 
+class BudgetConfirmBody(BaseModel):
+    budget: float = Field(..., gt=0)
+    confirmed: bool
+
+
+async def _paper_account_id(user_id: str, db) -> str:
+    api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
+    if not is_paper:
+        raise HTTPException(status_code=403, detail="live trading requires explicit per-account opt-in")
+    trade, _option, _stock = create_alpaca_clients(api_key, secret_key, is_paper=True)
+    account_id = str(getattr(trade.get_account(), "id", "") or "")
+    if not account_id:
+        raise HTTPException(status_code=409, detail="account id is missing; fail closed")
+    return account_id
+
+
+@router.get("/account/budget")
+async def get_account_budget(
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    account_id = await _paper_account_id(user_id, db)
+    try:
+        budget = await account_budget(db, user_id, account_id)
+        configured = True
+    except MissingRiskInput:
+        budget = DEFAULT_RISK_CONFIG.default_budget
+        configured = False
+    return {
+        "account_id": account_id,
+        "budget": budget,
+        "configured": configured,
+        "default_budget": DEFAULT_RISK_CONFIG.default_budget,
+    }
+
+
+@router.post("/account/budget")
+async def confirm_account_budget(
+    body: BudgetConfirmBody,
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    if not body.confirmed:
+        raise HTTPException(status_code=400, detail="budget confirmation is required")
+    account_id = await _paper_account_id(user_id, db)
+    await ensure_profile(db, user_id)
+    async with user_trading_lock(db, user_id):
+        await db.execute(
+            """
+            INSERT INTO account_settings (user_id, account_id, paper, live_trading_opt_in, budget)
+            VALUES ($1, $2, true, false, $3)
+            ON CONFLICT (user_id, account_id) DO UPDATE SET
+                budget = EXCLUDED.budget,
+                updated_at = now()
+            """,
+            uuid.UUID(user_id),
+            account_id,
+            body.budget,
+        )
+    return {"account_id": account_id, "budget": body.budget, "configured": True}
+
+
 @router.get("/kill-switch")
 async def get_kill_switch(
     user_id: str = Depends(get_current_user),
@@ -424,18 +501,22 @@ async def set_kill_switch(
     db=Depends(get_db),
 ):
     _, _, _, _, account_id, _, _ = await broker_context(db, user_id)
-    await db.execute(
-        """
-        INSERT INTO account_settings (user_id, account_id, kill_switch)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (user_id, account_id) DO UPDATE SET
-            kill_switch = EXCLUDED.kill_switch,
-            updated_at = now()
-        """,
-        uuid.UUID(user_id),
-        account_id,
-        body.tripped,
-    )
+    async with user_trading_lock(db, user_id):
+        result = await db.execute(
+            """
+            UPDATE account_settings
+            SET kill_switch = $3, updated_at = now()
+            WHERE user_id = $1 AND account_id = $2
+            """,
+            uuid.UUID(user_id),
+            account_id,
+            body.tripped,
+        )
+    if result == "UPDATE 0":
+        raise HTTPException(
+            status_code=409,
+            detail="account budget is not set; confirm the budget before trading",
+        )
     return {"tripped": body.tripped, "reason": body.reason}
 
 

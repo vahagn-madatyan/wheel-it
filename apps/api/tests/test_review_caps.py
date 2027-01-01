@@ -189,12 +189,8 @@ def test_client_cost_basis_has_no_effect(
         json={"symbol": "AAPL", "cost_basis": 999.0},
         headers=auth_headers,
     )
-    assert resp.status_code == 202
-    import time
-
-    time.sleep(0.3)
-    assert mock_screen.call_args is not None
-    assert mock_screen.call_args.args[3] == 180.0
+    assert resp.status_code == 422
+    assert mock_screen.call_args is None
 
 
 @patch("apps.api.routers.screen.screen_puts", return_value=[])

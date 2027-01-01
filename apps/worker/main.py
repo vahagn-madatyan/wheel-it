@@ -61,11 +61,12 @@ async def reconcile_on_startup(pool: asyncpg.Pool) -> int:
             if not is_paper:
                 logger.warning("refusing live reconcile for user")
                 continue
-            gateway = await load_gateway(conn, user_id, api_key, secret_key)
-            results = gateway.reconcile_submitting_orders(
-                user_id=user_id, now=datetime.now(timezone.utc)
-            )
-            await persist_gateway(conn, user_id, gateway)
+            async with user_trading_lock(conn, user_id):
+                gateway = await load_gateway(conn, user_id, api_key, secret_key)
+                results = gateway.reconcile_submitting_orders(
+                    user_id=user_id, now=datetime.now(timezone.utc)
+                )
+                await persist_gateway(conn, user_id, gateway)
             reconciled += len(results)
             reconciled += await reconcile_submitted_orders(conn, user_id)
             logger.info(

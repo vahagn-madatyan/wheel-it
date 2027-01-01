@@ -111,34 +111,64 @@ def test_private_submit_is_not_called_outside_gateway():
     )
 
 
+def market_order_offenders(source: str, filename: str = "<fixture>") -> list[str]:
+    forbidden = {"MarketOrderRequest", "close_position", "close_all_positions"}
+    offenders = []
+    tree = ast.parse(source, filename=filename)
+    aliases = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if alias.name in forbidden:
+                    aliases.add(alias.asname or alias.name)
+                    offenders.append(f"{filename}:{node.lineno}:import {alias.name}")
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in forbidden:
+                    aliases.add(alias.asname or alias.name)
+                    offenders.append(f"{filename}:{node.lineno}:import {alias.name}")
+        if isinstance(node, ast.Name) and node.id in forbidden | aliases:
+            offenders.append(f"{filename}:{node.lineno}:{node.id}")
+        if isinstance(node, ast.Attribute) and node.attr in forbidden:
+            offenders.append(f"{filename}:{node.lineno}:{node.attr}")
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
+            "close_position",
+            "close_all_positions",
+        }:
+            offenders.append(f"{filename}:{node.lineno}:{node.name}")
+        if isinstance(node, ast.Constant) and node.value == "market":
+            offenders.append(f"{filename}:{node.lineno}:market")
+        if (
+            isinstance(node, ast.keyword)
+            and node.arg in {"order_type", "type"}
+            and isinstance(node.value, ast.Constant)
+            and node.value.value == "market"
+        ):
+            offenders.append(f"{filename}:{node.lineno}:market")
+    return offenders
+
+
 def test_app_code_never_uses_market_orders_or_close_position():
-    forbidden_names = {"MarketOrderRequest", "close_position", "close_all_positions"}
     offenders = []
     for path in _iter_python_files():
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Name) and node.id in forbidden_names:
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.id}")
-            if isinstance(node, ast.Attribute) and node.attr in {
-                "close_position",
-                "close_all_positions",
-            }:
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.attr}")
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
-                "close_position",
-                "close_all_positions",
-            }:
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.name}")
-            if (
-                isinstance(node, ast.keyword)
-                and node.arg == "order_type"
-                and isinstance(node.value, ast.Constant)
-                and node.value.value == "market"
-            ):
-                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:market")
+        offenders.extend(
+            market_order_offenders(path.read_text(), str(path.relative_to(ROOT)))
+        )
     assert offenders == [], "market orders or close_position leaked into app code:\n" + "\n".join(
         offenders
     )
+
+
+def test_market_order_guard_catches_attribute_import_alias_and_string_forms():
+    fixtures = {
+        "attribute": "requests.MarketOrderRequest(symbol='AAPL')\n",
+        "import_from": "from alpaca.trading.requests import MarketOrderRequest\n",
+        "alias": "from alpaca.trading.requests import MarketOrderRequest as MarketReq\nMarketReq()\n",
+        "import": "import MarketOrderRequest\n",
+        "string": "order_type = 'market'\n",
+    }
+    for name, source in fixtures.items():
+        assert market_order_offenders(source, name), f"guard missed {name} form"
 
 
 def test_stdlib_logging_is_not_shadowed():

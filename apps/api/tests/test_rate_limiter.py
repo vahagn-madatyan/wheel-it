@@ -315,14 +315,14 @@ def test_rate_limit_blocks_call_screen_endpoint(
     for _ in range(MAX_REQUESTS):
         resp = client.post(
             "/api/screen/calls",
-            json={"symbol": "AAPL", "cost_basis": 195.0},
+            json={"symbol": "AAPL"},
             headers=auth_headers,
         )
         assert resp.status_code == 202
 
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     assert resp.status_code == 429
@@ -359,7 +359,7 @@ def test_put_and_call_share_same_counter(
     # 1 call screen
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     assert resp.status_code == 202
@@ -367,7 +367,7 @@ def test_put_and_call_share_same_counter(
     # 4th request (call) should hit rate limit
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     assert resp.status_code == 429

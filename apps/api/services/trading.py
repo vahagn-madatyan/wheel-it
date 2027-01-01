@@ -21,8 +21,8 @@ from core.broker.endpoints import LiveEndpointRefused, assert_not_live_url, host
 from core.kill_switch import KillSwitchRegistry
 from core.ledger import LedgerEntry, OrderLedger
 from core.order_gateway import OrderGateway
-from config.risk import DEFAULT_RISK_CONFIG
 from core.risk_engine import OrderIntent, RiskContext
+from core.market_calendar import ny_trade_date
 from core.utils import parse_option_symbol
 
 
@@ -210,26 +210,53 @@ async def persist_gateway(db, user_id: str, gateway: OrderGateway, intent: Optio
         if result == "UPDATE 0":
             raise LedgerConflict("ledger status changed; refusing stale write")
 
+    allowed_approval = {
+        "pending": {"approved", "rejected", "expired"},
+    }
     for approval in gateway.approvals.list_for_user(user_id):
-        await db.execute(
+        current = await db.fetchval(
+            "SELECT status FROM order_approvals WHERE approval_id = $1 AND user_id = $2",
+            uuid.UUID(approval.approval_id),
+            uuid.UUID(user_id),
+        )
+        if current is None:
+            await db.execute(
+                """
+                INSERT INTO order_approvals (
+                    approval_id, user_id, account_id, client_order_id, status,
+                    created_at, expires_at, decided_at
+                ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                """,
+                uuid.UUID(approval.approval_id),
+                uuid.UUID(user_id),
+                approval.account_id,
+                approval.client_order_id,
+                approval.status,
+                approval.created_at,
+                approval.expires_at,
+                approval.decided_at,
+            )
+            continue
+        if current == approval.status:
+            continue
+        if approval.status not in allowed_approval.get(str(current), set()):
+            raise LedgerConflict(
+                f"refusing approval transition {current} -> {approval.status}"
+            )
+        result = await db.execute(
             """
-            INSERT INTO order_approvals (
-                approval_id, user_id, account_id, client_order_id, status,
-                created_at, expires_at, decided_at
-            ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-            ON CONFLICT (approval_id) DO UPDATE SET
-                status = EXCLUDED.status,
-                decided_at = EXCLUDED.decided_at
+            UPDATE order_approvals
+            SET status = $3, decided_at = $4
+            WHERE approval_id = $1 AND user_id = $2 AND status = $5
             """,
             uuid.UUID(approval.approval_id),
             uuid.UUID(user_id),
-            approval.account_id,
-            approval.client_order_id,
             approval.status,
-            approval.created_at,
-            approval.expires_at,
             approval.decided_at,
+            current,
         )
+        if result == "UPDATE 0":
+            raise LedgerConflict("approval status changed; refusing stale write")
 
 
 def _as_reasons(raw: Any) -> list[str]:
@@ -467,16 +494,14 @@ async def ledger_daily_notional(
     except Exception as exc:
         raise MissingRiskInput("order ledger is unavailable; fail closed") from exc
     total = 0.0
-    today = datetime.now(timezone.utc).date()
+    today = ny_trade_date()
     for row in rows or []:
         status = normalize_order_status(_row_get(row, "status"))
         if status in DAILY_NOTIONAL_EXCLUDED:
             continue
         created = _row_get(row, "created_at")
-        if created is not None:
-            created_date = created.date() if hasattr(created, "date") else None
-            if created_date is not None and created_date != today:
-                continue
+        if created is not None and ny_trade_date(created) != today:
+            continue
         total += float(_row_get(row, "notional") or 0)
     return total
 
@@ -491,7 +516,9 @@ async def account_budget(db, user_id: str, account_id: str) -> float:
         account_id,
     )
     if row is None or row["budget"] is None:
-        raise MissingRiskInput("account budget is missing; fail closed")
+        raise MissingRiskInput(
+            "account budget is not set; confirm the budget before trading"
+        )
     return float(row["budget"])
 
 
@@ -559,16 +586,6 @@ async def broker_context(
     last_equity = getattr(account, "last_equity", None)
     daily_pnl = _require_number(equity, "equity") - _require_number(last_equity, "last_equity")
     await ensure_profile(db, user_id)
-    await db.execute(
-        """
-        INSERT INTO account_settings (user_id, account_id, paper, live_trading_opt_in, budget)
-        VALUES ($1, $2, true, false, $3)
-        ON CONFLICT (user_id, account_id) DO NOTHING
-        """,
-        uuid.UUID(user_id),
-        account_id,
-        DEFAULT_RISK_CONFIG.default_budget,
-    )
     budget = await account_budget(db, user_id, account_id)
     used = await ledger_daily_notional(
         db, user_id, exclude_client_order_id=exclude_client_order_id

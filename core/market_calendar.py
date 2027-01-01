@@ -7,7 +7,7 @@ no environment variable or config flag that can replace the real calendar.
 
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 from typing import Optional, Protocol
 from zoneinfo import ZoneInfo
 
@@ -20,6 +20,13 @@ def to_ny(moment: datetime) -> datetime:
     if moment.tzinfo is None:
         return moment.replace(tzinfo=NY_TZ)
     return moment.astimezone(NY_TZ)
+
+
+def ny_trade_date(moment: Optional[datetime] = None) -> date:
+    """Return the America/New_York calendar date for a trade-day bucket."""
+    if moment is None:
+        moment = datetime.now(tz=NY_TZ)
+    return to_ny(moment).date()
 
 
 class MarketCalendar(Protocol):

@@ -81,6 +81,32 @@ def connect_paper(page, user: dict, label: str) -> None:
         raise Fail(f"{label}: credentials appeared in the settings UI after save")
 
 
+def confirm_budget(page, label: str) -> None:
+    page.goto(f"{WEB}/settings")
+    page.wait_for_selector("#account-budget", timeout=15000)
+    shown = page.input_value("#account-budget")
+    if shown not in {"10000", "10000.0"}:
+        raise Fail(f"{label}: budget default was not prefilled, got {shown}")
+    shot(page, f"{label}-budget-setup")
+    page.click("button:has-text('Confirm budget')")
+    page.wait_for_selector("text=Budget confirmed.", timeout=10000)
+
+
+def assert_limit_price(token: str, user: dict, label: str) -> None:
+    orders = api_get(token, "/api/orders").json().get("orders") or []
+    submitted = [o for o in orders if o.get("intent_type") == "sell_put"]
+    if not submitted or submitted[0].get("limit_price") in (None, ""):
+        raise Fail(f"{label}: persisted limit price missing: {orders}")
+    fake = fake_orders(user)
+    if not fake:
+        raise Fail(f"{label}: fake broker order missing")
+    sent = fake[0].get("limit_price")
+    if sent in (None, "") or float(sent) != float(submitted[0]["limit_price"]):
+        raise Fail(
+            f"{label}: sent limit {sent} != persisted limit {submitted[0]['limit_price']}"
+        )
+
+
 def run_screener(page, user: dict, label: str) -> None:
     page.goto(f"{WEB}/screener/puts")
     page.wait_for_selector("#symbols")
@@ -243,10 +269,18 @@ def scan_secrets(users: list[dict]) -> None:
 def drive_user(page, user: dict, label: str) -> str:
     signup_and_login(page, user, label)
     connect_paper(page, user, label)
+    token = session_token(page)
+    blocked = api_post(
+        token,
+        "/api/screen/puts",
+        {"symbols": [user["symbol"]], "buying_power": 50000, "preset": "moderate"},
+    )
+    if blocked.status_code < 400:
+        raise Fail(f"{label}: screener ran before budget confirmation")
+    confirm_budget(page, label)
     run_screener(page, user, label)
     page.click(f"[data-testid=sell-put-{user['symbol']}]")
     page.wait_for_timeout(500)
-    token = session_token(page)
     orders = api_get(token, "/api/orders").json().get("orders") or []
     if not orders or orders[0]["status"] != "pending_approval":
         raise Fail(f"{label}: put was not queued for approval: {orders}")
@@ -290,6 +324,8 @@ def drive_user(page, user: dict, label: str) -> str:
     wait_for_position(page, user["symbol"], f"{label}-put")
     if not REAL_PAPER and not fake_orders(user):
         raise Fail(f"{label}: worker did not submit after approval")
+    if not REAL_PAPER:
+        assert_limit_price(token, user, label)
 
     if not REAL_PAPER:
         page.goto(f"{WEB}/wheel")

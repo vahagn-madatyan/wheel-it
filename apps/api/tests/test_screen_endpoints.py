@@ -100,7 +100,7 @@ def test_call_screen_submit_returns_202(
     mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     assert resp.status_code == 202
@@ -117,7 +117,7 @@ def test_call_screen_poll_returns_completed(
     mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     run_id = resp.json()["run_id"]
@@ -267,7 +267,7 @@ def test_poll_completed_call_run(
     mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     run_id = resp.json()["run_id"]
