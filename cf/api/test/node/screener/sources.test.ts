@@ -55,9 +55,14 @@ describe("free-tier screener sources", () => {
     expect(stock?.price).toBe(11.8);
     expect(stock?.source).toBe("massive-free");
     expect(stock?.twoHundredDayAvg).toBeGreaterThan(0);
-    expect(urls.every((url) => url.startsWith("https://api.massive.com/"))).toBe(true);
-    expect(urls.some((url) => url.includes("/snapshot"))).toBe(false);
-    expect(urls.some((url) => url.includes("/v3/snapshot/options"))).toBe(false);
+    expect(urls.every((url) => new URL(url).origin === "https://api.massive.com")).toBe(true);
+    expect(urls.some((url) => new URL(url).pathname.includes("/snapshot"))).toBe(false);
+    expect(
+      urls.some((url) => {
+        const path = new URL(url).pathname;
+        return path === "/v3/snapshot/options" || path.startsWith("/v3/snapshot/options/");
+      }),
+    ).toBe(false);
   });
 
   it("serves a cached Massive stock without spending another free-plan request", async () => {
@@ -143,8 +148,14 @@ describe("free-tier screener sources", () => {
     expect(await source.getExpirations("F")).toEqual(["2026-07-17"]);
     const quotes = await source.getChainQuotes("F", "2026-07-17", "P");
     expect(quotes[0]?.delta).toBe(-0.22);
-    expect(urls.some((url) => url.includes("feed=indicative"))).toBe(true);
-    expect(urls.some((url) => url.includes("api.massive.com"))).toBe(false);
+    expect(urls.some((url) => new URL(url).searchParams.get("feed") === "indicative")).toBe(true);
+    expect(urls.every((url) => new URL(url).hostname !== "api.massive.com")).toBe(true);
+    expect(
+      urls.every((url) => {
+        const host = new URL(url).hostname;
+        return host === "paper-api.alpaca.markets" || host === "data.alpaca.markets";
+      }),
+    ).toBe(true);
   });
 
   it("fails closed when Finnhub is missing or rate-limited", async () => {

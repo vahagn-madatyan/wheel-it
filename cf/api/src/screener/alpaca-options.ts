@@ -95,7 +95,8 @@ export class AlpacaOptionsSource implements OptionsMarketSource {
   }
 
   private async alpacaGet(url: string, failMessage: string): Promise<Record<string, unknown>> {
-    if (url.includes("api.alpaca.markets") && !url.includes("paper-api.alpaca.markets") && !url.includes("data.alpaca.markets")) {
+    const host = new URL(url).hostname.toLowerCase();
+    if (host !== "paper-api.alpaca.markets" && host !== "data.alpaca.markets") {
       throw new ScreenDataMissing("live Alpaca endpoint refused; fail closed");
     }
     let response: Response;
