@@ -124,6 +124,7 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                 logger.warning("worker refused submit: %s", exc)
                 continue
             async with user_trading_lock(conn, user_id):
+                context.now = datetime.now(timezone.utc)
                 await apply_reserved_exposure(
                     conn,
                     user_id,

@@ -74,7 +74,7 @@ if [[ "${VERIFY_REAL_PAPER:-}" != "1" ]]; then
 fi
 # Verification harness installs test-only calendar and earnings fakes.
 start api python -m uvicorn apps.local.verify_api:app --host 127.0.0.1 --port 8000
-start worker python -m apps.worker.main
+start worker python -m apps.local.verify_worker
 
 cat > apps/web/.env.local <<EOF
 NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL
