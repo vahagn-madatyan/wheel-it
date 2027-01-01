@@ -931,17 +931,24 @@ async def reconcile_submitted_orders(db, user_id: str) -> int:
             )
             if not mapped or mapped == row["status"]:
                 continue
+            fill_time = getattr(order, "filled_at", None)
+            if mapped == "filled" and fill_time is None:
+                fill_time = datetime.now(timezone.utc)
             result = await db.execute(
                 """
                 UPDATE order_ledger
                 SET status = $3,
-                    filled_at = CASE WHEN $3 = 'filled' THEN COALESCE(filled_at, now()) ELSE filled_at END
+                    filled_at = CASE
+                        WHEN $3 = 'filled' THEN COALESCE(filled_at, $5)
+                        ELSE filled_at
+                    END
                 WHERE user_id = $1 AND client_order_id = $2 AND status = $4
                 """,
                 uuid.UUID(user_id),
                 row["client_order_id"],
                 mapped,
                 row["status"],
+                fill_time,
             )
             if result != "UPDATE 0":
                 updated += 1

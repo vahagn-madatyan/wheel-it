@@ -39,6 +39,20 @@ ALLOWED_SIDES = frozenset({"buy", "sell"})
 ALLOWED_POSITION_EFFECTS = frozenset({"open", "close"})
 
 
+def broker_filled_at(order) -> Optional[datetime]:
+    raw = getattr(order, "filled_at", None)
+    if raw in (None, ""):
+        return None
+    if isinstance(raw, datetime):
+        if raw.tzinfo is None:
+            return raw.replace(tzinfo=timezone.utc)
+        return raw.astimezone(timezone.utc)
+    parsed = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
 def _alpaca_side(side: str) -> OrderSide:
     normalized = side.lower()
     if normalized == "sell":
@@ -117,6 +131,7 @@ class AlpacaBrokerAdapter:
             side=request.side,
             status=str(getattr(submitted, "status", "submitted")),
             submitted_at=datetime.now(timezone.utc),
+            filled_at=broker_filled_at(submitted),
         )
 
     def get_positions(self) -> list[BrokerPosition]:
@@ -150,6 +165,7 @@ class AlpacaBrokerAdapter:
                     side=str(getattr(order, "side", "")),
                     status=str(getattr(order, "status", "")),
                     submitted_at=datetime.now(timezone.utc),
+                    filled_at=broker_filled_at(order),
                 )
             )
         return result
@@ -169,4 +185,5 @@ class AlpacaBrokerAdapter:
             side=str(getattr(order, "side", "")),
             status=str(getattr(order, "status", "")),
             submitted_at=datetime.now(timezone.utc),
+            filled_at=broker_filled_at(order),
         )

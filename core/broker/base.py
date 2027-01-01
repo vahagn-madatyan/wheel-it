@@ -20,6 +20,7 @@ class BrokerOrder:
     side: str
     status: str
     submitted_at: datetime
+    filled_at: Optional[datetime] = None
 
 
 @dataclass(frozen=True)

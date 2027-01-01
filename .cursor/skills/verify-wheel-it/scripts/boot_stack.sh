@@ -49,11 +49,12 @@ refuse_live "${ALPACA_BASE_URL:-}"
 python - <<'PY'
 import asyncio, os, asyncpg
 from pathlib import Path
-sql = Path("apps/api/migrations/000_local_standin.sql").read_text()
+root = Path("apps/api/migrations")
+files = [root / "000_local_standin.sql", *sorted(root.glob("00[1-9]_*.sql"))]
 async def main():
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
-    await conn.execute(sql)
-    await conn.execute("ALTER TABLE order_ledger ADD COLUMN IF NOT EXISTS filled_at timestamptz")
+    for path in files:
+        await conn.execute(path.read_text())
     await conn.close()
 asyncio.run(main())
 PY

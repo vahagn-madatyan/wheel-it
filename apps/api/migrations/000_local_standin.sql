@@ -76,7 +76,6 @@ create table if not exists public.order_ledger (
     intent_payload    jsonb,
     created_at        timestamptz default now() not null,
     submitted_at      timestamptz,
-    filled_at         timestamptz,
     unique (user_id, client_order_id)
 );
 
