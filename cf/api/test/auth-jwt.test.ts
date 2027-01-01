@@ -106,6 +106,80 @@ describe("Access JWT verification", () => {
     vi.unstubAllGlobals();
   });
 
+  it("rejects an expired token", async () => {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input).includes("/cdn-cgi/access/certs")) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid: "kid-1" }] }), {
+          status: 200,
+        });
+      }
+      return fetch(input);
+    });
+    const token = await signJwt(
+      pair.privateKey,
+      {
+        sub: "jwt-user",
+        aud: "wheel-it-test",
+        iss: "https://team.cloudflareaccess.com",
+        exp: Math.floor(Date.now() / 1000) - 30,
+      },
+      "kid-1",
+    );
+    const response = await SELF.fetch("https://example.com/api/keys/status", {
+      headers: { "Cf-Access-Jwt-Assertion": token },
+    });
+    expect(response.status).toBe(401);
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects a token with the wrong audience", async () => {
+    const pair = (await crypto.subtle.generateKey(
+      {
+        name: "RSASSA-PKCS1-v1_5",
+        modulusLength: 2048,
+        publicExponent: new Uint8Array([1, 0, 1]),
+        hash: "SHA-256",
+      },
+      true,
+      ["sign", "verify"],
+    )) as CryptoKeyPair;
+    const jwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      if (String(input).includes("/cdn-cgi/access/certs")) {
+        return new Response(JSON.stringify({ keys: [{ ...jwk, kid: "kid-1" }] }), {
+          status: 200,
+        });
+      }
+      return fetch(input);
+    });
+    const token = await signJwt(
+      pair.privateKey,
+      {
+        sub: "jwt-user",
+        aud: "other-app",
+        iss: "https://team.cloudflareaccess.com",
+        exp: Math.floor(Date.now() / 1000) + 600,
+      },
+      "kid-1",
+    );
+    const response = await SELF.fetch("https://example.com/api/keys/status", {
+      headers: { "Cf-Access-Jwt-Assertion": token },
+    });
+    expect(response.status).toBe(401);
+    vi.unstubAllGlobals();
+  });
+
   it("rejects a token with the wrong issuer", async () => {
     const pair = (await crypto.subtle.generateKey(
       {

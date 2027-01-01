@@ -67,9 +67,7 @@ export class OrderGateway {
   ): Promise<GatewayResult> {
     this.assertMode(intent, context);
     try {
-      if (intent.intentType === "sell_put" || intent.intentType === "sell_call") {
-        this.killSwitches.assertClear(intent.accountId);
-      }
+      this.killSwitches.assertClear(intent.accountId);
     } catch (error) {
       if (error instanceof KillSwitchTripped) {
         return {
@@ -331,6 +329,8 @@ export class OrderGateway {
         intent.symbol,
         intent.idempotencyKey,
         limitPrice,
+        intent.qty,
+        intent.side,
       );
     } else {
       brokerOrder = await this.adapter.submitOrder({

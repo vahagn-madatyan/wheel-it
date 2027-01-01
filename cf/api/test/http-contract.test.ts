@@ -9,22 +9,28 @@ function headers(userId: string, extra: Record<string, string> = {}): HeadersIni
   return { ...authHeaders(userId), "X-Wheel-Test-Now": NOW, ...extra };
 }
 
-async function queue(userId: string, extra: Record<string, unknown> = {}, hdrs: Record<string, string> = {}) {
-  return SELF.fetch("https://example.com/api/orders", {
+async function queue(
+  userId: string,
+  extra: Record<string, unknown> = {},
+  hdrs: Record<string, string> = {},
+) {
+  return SELF.fetch("https://example.com/api/proposals", {
     method: "POST",
     headers: headers(userId, hdrs),
     body: JSON.stringify({
-      symbol: "AAPL260717P00050000",
-      intent_type: "sell_put",
-      qty: 1,
+      underlying: "AAPL",
+      choice: "sell_put",
       ...extra,
     }),
   });
 }
 
-describe("HTTP contract: server-side risk sources", () => {
-  it("ignores client-supplied risk fields", async () => {
+describe("HTTP contract: server-generated proposals", () => {
+  it("rejects client-supplied side, intent_type, limit price, and risk fields", async () => {
     const response = await queue("risk-client", {
+      side: "buy",
+      intent_type: "close_position",
+      limit_price: 0.01,
       delta: -0.9,
       quote_timestamp: "2020-01-01T00:00:00Z",
       earnings_date: "2026-06-16",
@@ -33,6 +39,18 @@ describe("HTTP contract: server-side risk sources", () => {
       bid: 0.01,
       ask: 9.99,
     });
+    expect(response.status).toBe(400);
+  });
+
+  it("refuses close_position on an option the account does not hold", async () => {
+    const response = await queue("close-unheld", { choice: "close_position" });
+    expect(response.status).toBe(409);
+    const body = (await response.json()) as { error: string };
+    expect(body.error).toMatch(/held/);
+  });
+
+  it("ignores nothing by accepting only underlying and choice", async () => {
+    const response = await queue("proposal-ok");
     expect(response.status).toBe(200);
     const body = (await response.json()) as { status: string };
     expect(body.status).toBe("pending_approval");
@@ -132,21 +150,70 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     ).run();
   });
 
+  it("reports the global kill switch on GET", async () => {
+    const bindings = env as unknown as Env;
+    await queue("global-get");
+    await bindings.DB.prepare(
+      "UPDATE global_kill_switch SET tripped = 1, reason = 'ops halt' WHERE id = 1",
+    ).run();
+    const response = await SELF.fetch("https://example.com/api/kill-switch", {
+      headers: headers("global-get"),
+    });
+    const body = (await response.json()) as {
+      tripped: boolean;
+      global: { tripped: boolean };
+    };
+    expect(body.global.tripped).toBe(true);
+    expect(body.tripped).toBe(true);
+    await bindings.DB.prepare(
+      "UPDATE global_kill_switch SET tripped = 0, reason = NULL WHERE id = 1",
+    ).run();
+  });
+
+  it("applies the request-time kill switch to close_position", async () => {
+    await queue("close-kill");
+    await SELF.fetch("https://example.com/api/kill-switch", {
+      method: "POST",
+      headers: headers("close-kill"),
+      body: JSON.stringify({ tripped: true }),
+    });
+    const response = await queue(
+      "close-kill",
+      { choice: "close_position" },
+      { "X-Wheel-Test-Hold": "AAPL260717P00050000" },
+    );
+    const body = (await response.json()) as { status: string };
+    expect(body.status).toBe("rejected");
+  });
+
   it("rejects an unowned account id before building a DO name", async () => {
     await queue("owner-only");
     const stolen = await SELF.fetch(
-      "https://example.com/api/orders?account_id=not-owned",
+      "https://example.com/api/proposals?account_id=not-owned",
       {
         method: "POST",
         headers: headers("intruder"),
         body: JSON.stringify({
-          symbol: "AAPL260717P00050000",
-          intent_type: "sell_put",
-          qty: 1,
+          underlying: "AAPL",
+          choice: "sell_put",
           account_id: "not-owned",
         }),
       },
     );
     expect(stolen.status).toBe(404);
+  });
+
+  it("rejects a free-form order POST", async () => {
+    const response = await SELF.fetch("https://example.com/api/orders", {
+      method: "POST",
+      headers: headers("legacy-order"),
+      body: JSON.stringify({
+        symbol: "AAPL260717P00050000",
+        intent_type: "sell_put",
+        side: "sell",
+        qty: 1,
+      }),
+    });
+    expect(response.status).toBe(400);
   });
 });

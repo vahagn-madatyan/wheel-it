@@ -14,6 +14,9 @@ interface Env {
   ALPACA_OAUTH_TOKEN_URL: string;
   ALPACA_OAUTH_REDIRECT_URI: string;
   FINNHUB_API_KEY?: string;
+  LIVE_TRADING_OPT_IN?: string;
+  ALPACA_CALENDAR_KEY_ID?: string;
+  ALPACA_CALENDAR_SECRET?: string;
   WHEEL_ACCESS_AUD: string;
   WHEEL_ACCESS_TEAM_DOMAIN: string;
   WHEEL_TOKEN_KEK?: string;
@@ -38,6 +41,9 @@ declare module "cloudflare:workers" {
     ALPACA_OAUTH_TOKEN_URL: string;
     ALPACA_OAUTH_REDIRECT_URI: string;
   FINNHUB_API_KEY?: string;
+  LIVE_TRADING_OPT_IN?: string;
+  ALPACA_CALENDAR_KEY_ID?: string;
+  ALPACA_CALENDAR_SECRET?: string;
     WHEEL_ACCESS_AUD: string;
     WHEEL_ACCESS_TEAM_DOMAIN: string;
     WHEEL_TOKEN_KEK?: string;

@@ -69,13 +69,12 @@ describe("API tenant isolation and paper defaults", () => {
   });
 
   it("reports kill switch tripped if any account row is tripped", async () => {
-    const first = await SELF.fetch("https://example.com/api/orders", {
+    const first = await SELF.fetch("https://example.com/api/proposals", {
       method: "POST",
       headers: tradeHeaders(USER_A),
       body: JSON.stringify({
-        symbol: "AAPL260717P00050000",
-        intent_type: "sell_put",
-        qty: 1,
+        underlying: "AAPL",
+        choice: "sell_put",
       }),
     });
     expect(first.status).toBe(200);
@@ -101,14 +100,12 @@ describe("API tenant isolation and paper defaults", () => {
   });
 
   it("queues a paper order without submitting", async () => {
-    const response = await SELF.fetch("https://example.com/api/orders", {
+    const response = await SELF.fetch("https://example.com/api/proposals", {
       method: "POST",
       headers: tradeHeaders("user-queue"),
       body: JSON.stringify({
-        symbol: "AAPL260717P00050000",
-        intent_type: "sell_put",
-        qty: 1,
-        paper: true,
+        underlying: "AAPL",
+        choice: "sell_put",
       }),
     });
     expect(response.status).toBe(200);
@@ -130,13 +127,12 @@ describe("API tenant isolation and paper defaults", () => {
   });
 
   it("returns 404 for another user's account snapshot", async () => {
-    const created = await SELF.fetch("https://example.com/api/orders", {
+    const created = await SELF.fetch("https://example.com/api/proposals", {
       method: "POST",
       headers: tradeHeaders("owner-a"),
       body: JSON.stringify({
-        symbol: "AAPL260717P00050000",
-        intent_type: "sell_put",
-        qty: 1,
+        underlying: "AAPL",
+        choice: "sell_put",
       }),
     });
     expect(created.status).toBe(200);

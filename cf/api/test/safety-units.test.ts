@@ -9,7 +9,7 @@ import {
 import { OrderGateway } from "../src/gateway/orderGateway";
 import { FakeBrokerAdapter } from "../src/broker/fake";
 import { RiskEngine } from "../src/risk/engine";
-import { NOW, validContext, validPutIntent } from "./helpers";
+import { makeGateway, NOW, validContext, validPutIntent } from "./helpers";
 
 describe("unit safety regressions", () => {
   it("uses the live calendar instead of one captured at ApprovalStore construction", () => {
@@ -56,6 +56,102 @@ describe("unit safety regressions", () => {
       validContext({ now: new Date("2026-06-16T03:00:00Z") }),
     );
     expect(decision.allowed, decision.reasons.join(",")).toBe(true);
+  });
+
+  it("rejects a side that does not match the intent", () => {
+    const decision = new RiskEngine().evaluate(
+      validPutIntent({ side: "buy" }),
+      validContext(),
+    );
+    expect(decision.allowed).toBe(false);
+    expect(decision.reasons.join(" ")).toMatch(/side/);
+  });
+
+  it("applies the request-time kill switch to close_position", async () => {
+    const { gateway } = makeGateway();
+    gateway.killSwitches.tripAccount("acct-a", "halt");
+    const result = await gateway.requestOrder(
+      validPutIntent({
+        intentType: "close_position",
+        side: "buy",
+        idempotencyKey: "close-1",
+      }),
+      validContext(),
+      NOW,
+    );
+    expect(result.status).toBe("rejected");
+  });
+
+  it("counts contracts per underlying rather than OCC symbol", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    adapter.setPositions([
+      { symbol: "AAPL260717P00050000", qty: -1, assetClass: "us_option", avgEntryPrice: 1 },
+      { symbol: "AAPL260717C00050000", qty: -1, assetClass: "us_option", avgEntryPrice: 1 },
+    ]);
+    const { buildServerRiskInputs } = await import("../src/sources");
+    const { TestEarningsProvider } = await import("../src/earnings");
+    const { OrderLedger } = await import("../src/ledger/memory");
+    const built = await buildServerRiskInputs({
+      request: {
+        userId: "u",
+        accountId: "a",
+        symbol: "AAPL260821P00050000",
+        qty: 1,
+        side: "sell",
+        intentType: "sell_put",
+        idempotencyKey: "k",
+      },
+      adapter,
+      earnings: new TestEarningsProvider(),
+      ledger: new OrderLedger(),
+      budget: 10_000,
+      now: NOW,
+    });
+    expect(built.context.contractsOnSymbol).toBe(2);
+  });
+
+  it("refuses close_position when the option is not held", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    const { buildServerRiskInputs } = await import("../src/sources");
+    const { TestEarningsProvider } = await import("../src/earnings");
+    const { OrderLedger } = await import("../src/ledger/memory");
+    await expect(
+      buildServerRiskInputs({
+        request: {
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          qty: 1,
+          side: "buy",
+          intentType: "close_position",
+          idempotencyKey: "k",
+        },
+        adapter,
+        earnings: new TestEarningsProvider(),
+        ledger: new OrderLedger(),
+        budget: 10_000,
+        now: NOW,
+      }),
+    ).rejects.toThrow(/held/);
+  });
+
+  it("uses the America/New_York date for the Finnhub window", async () => {
+    const { FinnhubEarningsProvider } = await import("../src/earnings");
+    let requested = "";
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      requested = String(input);
+      return new Response(JSON.stringify({ earningsCalendar: [] }), { status: 200 });
+    }) as typeof fetch;
+    await new FinnhubEarningsProvider("key").lookup("AAPL");
+    globalThis.fetch = original;
+    const ny = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    expect(requested).toContain(`from=${ny}`);
   });
 
   it("refuses an OAuth token URL on an unexpected host", () => {

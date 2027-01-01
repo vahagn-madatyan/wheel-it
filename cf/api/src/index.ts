@@ -10,8 +10,8 @@ import {
   tradingAccountId,
 } from "./db/users";
 import { MissingRiskSource } from "./sources";
+import { ProposalError, rejectClientAuthoredFields } from "./proposals";
 import { loadAlpacaCalendar } from "./calendar/market";
-import { intentIdempotencyKeyFromPayload } from "./gateway/idempotency";
 import {
   buildAuthorizeUrl,
   configuredRedirectUri,
@@ -20,7 +20,6 @@ import {
   pkceChallenge,
   randomUrlSafe,
 } from "./oauth/alpaca";
-import { parseContract } from "./wheel/state";
 import { TradingAccount } from "./durable/TradingAccount";
 
 export { TradingAccount };
@@ -82,6 +81,9 @@ export default {
     } catch (error) {
       return json({ error: redactText(String(error)) }, 500);
     }
+    if (env.PAPER_ONLY === "false" && env.LIVE_TRADING_OPT_IN !== "1") {
+      return json({ error: "refusing to boot: PAPER_ONLY is false without live opt-in" }, 503);
+    }
 
     if (url.pathname === "/api/health") {
       return json({ status: "ok" });
@@ -104,11 +106,20 @@ export default {
       await refreshCalendar(env);
       return await route(request, env, url, user.userId);
     } catch (error) {
+      if (error instanceof ProposalError) {
+        return json({ error: error.message }, error.status);
+      }
       if (
         error instanceof MissingRiskSource ||
-        (error instanceof Error && error.message.includes("fail closed"))
+        (error instanceof Error &&
+          (error.message.includes("fail closed") ||
+            error.message.includes("client cannot author") ||
+            error.message.includes("held short option")))
       ) {
-        return json({ error: error instanceof Error ? error.message : "fail closed" }, 409);
+        const status = error instanceof Error && error.message.includes("client cannot author")
+          ? 400
+          : 409;
+        return json({ error: error instanceof Error ? error.message : "fail closed" }, status);
       }
       safeLog(`request failed: ${error instanceof Error ? error.message : "error"}`);
       return json({ error: "internal error" }, 500);
@@ -167,7 +178,13 @@ async function route(
   }
 
   if (url.pathname === "/api/orders" && request.method === "POST") {
-    return handleRequestOrder(request, env, userId);
+    return json({ error: "client cannot author order intents" }, 400);
+  }
+  if (url.pathname === "/api/proposals" && request.method === "GET") {
+    return handleListProposals(request, env, userId, url);
+  }
+  if (url.pathname === "/api/proposals" && request.method === "POST") {
+    return handleCreateProposal(request, env, userId);
   }
   if (url.pathname === "/api/orders" && request.method === "GET") {
     return handleListOrders(request, env, userId, url);
@@ -343,41 +360,15 @@ async function refreshCalendar(env: Env): Promise<void> {
   if (env.ENVIRONMENT === "test") {
     return;
   }
-  const tokenRow = await env.DB.prepare(
-    "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE provider = 'alpaca' AND key_name = 'oauth_token' LIMIT 1",
-  ).first<{
-    encrypted_value: string;
-    encrypted_dek: string;
-    nonce: string;
-    dek_nonce: string;
-  }>();
-  if (!tokenRow) {
-    await loadAlpacaCalendar({
-      baseUrl: env.ALPACA_TRADING_BASE_URL,
-      headers: {},
-    });
-    return;
+  const headers: Record<string, string> = {};
+  if (env.ALPACA_CALENDAR_KEY_ID && env.ALPACA_CALENDAR_SECRET) {
+    headers["APCA-API-KEY-ID"] = env.ALPACA_CALENDAR_KEY_ID;
+    headers["APCA-API-SECRET-KEY"] = env.ALPACA_CALENDAR_SECRET;
   }
-  try {
-    const token = await decryptSecret(
-      {
-        encryptedValue: b64ToBytes(tokenRow.encrypted_value),
-        encryptedDek: b64ToBytes(tokenRow.encrypted_dek),
-        nonce: b64ToBytes(tokenRow.nonce),
-        dekNonce: b64ToBytes(tokenRow.dek_nonce),
-      },
-      env.WHEEL_TOKEN_KEK,
-    );
-    await loadAlpacaCalendar({
-      baseUrl: env.ALPACA_TRADING_BASE_URL,
-      headers: { Authorization: `Bearer ${token}` },
-    });
-  } catch {
-    await loadAlpacaCalendar({
-      baseUrl: env.ALPACA_TRADING_BASE_URL,
-      headers: {},
-    });
-  }
+  await loadAlpacaCalendar({
+    baseUrl: env.ALPACA_TRADING_BASE_URL,
+    headers,
+  });
 }
 
 async function resolveAccountId(
@@ -419,17 +410,41 @@ async function stubFor(env: Env, userId: string, accountId: string) {
   return stub;
 }
 
-async function handleRequestOrder(
+async function handleListProposals(
+  request: Request,
+  env: Env,
+  userId: string,
+  url: URL,
+): Promise<Response> {
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
+    return notFound();
+  }
+  const stub = await stubFor(env, userId, accountId);
+  if (!stub) {
+    return notFound();
+  }
+  const proposals = await stub.listProposals();
+  return json({ proposals });
+}
+
+async function handleCreateProposal(
   request: Request,
   env: Env,
   userId: string,
 ): Promise<Response> {
   const body = await readJson(request);
-  if (body.paper === false || body.live_opt_in === true) {
-    return json({ error: "live trading is disabled for the paper beta" }, 403);
-  }
-  if (body.order_type === "market") {
-    return json({ error: "market orders are rejected; options orders are limit only" }, 400);
+  try {
+    rejectClientAuthoredFields(body);
+  } catch (error) {
+    return json(
+      { error: error instanceof Error ? error.message : "client cannot author order intents" },
+      400,
+    );
   }
   const requestedAccount =
     (body.account_id as string | undefined) ||
@@ -444,71 +459,50 @@ async function handleRequestOrder(
   }
   if (env.ENVIRONMENT === "test") {
     const missing = request.headers.get("X-Wheel-Test-Missing-Source");
+    const hold = request.headers.get("X-Wheel-Test-Hold");
     await stub.configureTestSources({
       missingQuote: missing === "quote",
       staleQuote: missing === "stale-quote",
       missingAccount: missing === "account",
       missingEarnings: missing === "earnings",
+      ...(hold ? { holdSymbol: hold } : {}),
     });
   }
-  const symbol = String(body.symbol ?? "");
-  let underlying = symbol;
-  let strike: number | null = null;
-  let expiry = "";
-  try {
-    const parsed = parseContract(symbol);
-    underlying = parsed.underlying;
-    strike = parsed.strike;
-    expiry = parsed.expiry;
-  } catch {
-    underlying = symbol;
-  }
-  const payload = {
-    user_id: userId,
-    account_id: accountId,
-    symbol,
-    underlying,
-    side: String(body.side ?? "sell"),
-    qty: Number(body.qty ?? 1),
-    intent_type: String(body.intent_type ?? "sell_put"),
-    strike,
-    expiry,
-  };
-  const idempotencyKey = await intentIdempotencyKeyFromPayload(payload);
   const now = testNow(request, env);
-  let result;
   try {
-    result = await stub.requestOrderFromClient(
-      {
-        userId,
-        accountId,
-        symbol,
-        qty: payload.qty,
-        side: payload.side,
-        intentType: payload.intent_type,
-        idempotencyKey,
-      },
-      now.toISOString(),
-    );
+    const result = await stub.proposeAndQueue({
+      userId,
+      accountId,
+      underlying: String(body.underlying ?? ""),
+      choice: String(body.choice ?? ""),
+      nowIso: now.toISOString(),
+    });
+    await auditCopy(env, userId, accountId, "proposal", {
+      client_order_id: result.clientOrderId,
+      status: result.status,
+    });
+    return json({
+      status: result.status,
+      client_order_id: result.clientOrderId,
+      approval_id: result.approvalId,
+      proposal_id: result.approvalId,
+      reasons: result.reasons,
+    });
   } catch (error) {
+    if (error instanceof ProposalError) {
+      return json({ error: error.message }, error.status);
+    }
     if (
       error instanceof MissingRiskSource ||
-      (error instanceof Error && error.message.includes("fail closed"))
+      (error instanceof Error &&
+        (error.message.includes("fail closed") ||
+          error.message.includes("held short option") ||
+          error.message.includes("proposal")))
     ) {
       return json({ error: error instanceof Error ? error.message : "fail closed" }, 409);
     }
     throw error;
   }
-  await auditCopy(env, userId, accountId, "request_order", {
-    client_order_id: result.clientOrderId,
-    status: result.status,
-  });
-  return json({
-    status: result.status,
-    client_order_id: result.clientOrderId,
-    approval_id: result.approvalId,
-    reasons: result.reasons,
-  });
 }
 
 async function handleListOrders(
@@ -626,8 +620,13 @@ async function handleGetKill(env: Env, userId: string): Promise<Response> {
       kill_switch: Boolean(state.tripped),
     });
   }
+  const global = await env.DB.prepare(
+    "SELECT tripped, reason FROM global_kill_switch WHERE id = 1",
+  ).first<{ tripped: number; reason: string | null }>();
+  const globalTripped = Boolean(global && Number(global.tripped) === 1);
   return json({
-    tripped: accounts.some((row) => row.kill_switch),
+    tripped: globalTripped || accounts.some((row) => row.kill_switch),
+    global: { tripped: globalTripped, reason: global?.reason ?? null },
     accounts,
   });
 }

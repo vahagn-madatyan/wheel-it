@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { ApprovalStore } from "../approval/memory";
+import { FailClosedBrokerAdapter } from "../broker/closed";
 import { FakeBrokerAdapter } from "../broker/fake";
 import { AlpacaBrokerAdapter } from "../broker/alpaca";
 import { assertNotLiveUrl } from "../broker/endpoints";
@@ -14,13 +15,18 @@ import {
 import { OrderGateway, type GatewayResult } from "../gateway/orderGateway";
 import { KillSwitchRegistry } from "../killSwitch";
 import { OrderLedger, type LedgerEntry } from "../ledger/memory";
-import { DEFAULT_RISK_CONFIG } from "../risk/config";
 import type { OrderIntent, RiskContext } from "../risk/engine";
 import {
   buildServerRiskInputs,
   MissingRiskSource,
-  type ClientOrderRequest,
+  type ServerOrderRequest,
 } from "../sources";
+import {
+  deriveProposal,
+  listWheelProposals,
+  type DerivedProposal,
+} from "../proposals";
+import { DEFAULT_RISK_CONFIG, type RiskConfig } from "../risk/config";
 import { updateWheelState } from "../wheel/state";
 
 interface AccountMeta {
@@ -141,23 +147,31 @@ export class TradingAccount extends DurableObject<Env> {
     if (kill && Number(kill.tripped) === 1 && meta) {
       kills.tripAccount(meta.accountId, String(kill.reason ?? "account kill switch"));
     }
-    this.adapter = this.buildTestOrPlaceholderAdapter();
+    this.adapter = this.buildAdapterForEnvironment();
     this.gateway = new OrderGateway(this.adapter, {
       ledger,
       approvals,
       killSwitches: kills,
       autoApproveFlag: this.env.AUTO_APPROVE_WITHIN_LIMITS === "1",
+      config: this.riskConfig(),
     });
   }
 
-  private buildTestOrPlaceholderAdapter(): BrokerAdapter {
+  private riskConfig(): RiskConfig {
+    return {
+      ...DEFAULT_RISK_CONFIG,
+      paperOnly: this.env.PAPER_ONLY !== "false",
+    };
+  }
+
+  private buildAdapterForEnvironment(): BrokerAdapter {
     const base = this.env.ALPACA_TRADING_BASE_URL;
     assertNotLiveUrl(base);
     if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
       this.earnings = this.testEarnings;
       return new FakeBrokerAdapter(true);
     }
-    return new FakeBrokerAdapter(true);
+    return new FailClosedBrokerAdapter();
   }
 
   private async ensureProductionAdapter(): Promise<void> {
@@ -230,6 +244,7 @@ export class TradingAccount extends DurableObject<Env> {
     staleQuote?: boolean;
     missingAccount?: boolean;
     missingEarnings?: boolean;
+    holdSymbol?: string;
   }): Promise<void> {
     if (this.env.ENVIRONMENT !== "test") {
       throw new Error("test sources are not available");
@@ -239,6 +254,16 @@ export class TradingAccount extends DurableObject<Env> {
       adapter.missingQuote = Boolean(flags.missingQuote);
       adapter.staleQuote = Boolean(flags.staleQuote);
       adapter.missingAccount = Boolean(flags.missingAccount);
+      if (flags.holdSymbol) {
+        adapter.setPositions([
+          {
+            symbol: flags.holdSymbol,
+            qty: -1,
+            assetClass: "us_option",
+            avgEntryPrice: 1.25,
+          },
+        ]);
+      }
     }
     this.testEarnings.missing = Boolean(flags.missingEarnings);
   }
@@ -367,7 +392,7 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   private async serverInputs(
-    request: ClientOrderRequest,
+    request: ServerOrderRequest,
     now: Date,
   ): Promise<{ intent: OrderIntent; context: RiskContext }> {
     await this.ensureProductionAdapter();
@@ -394,8 +419,55 @@ export class TradingAccount extends DurableObject<Env> {
     return built;
   }
 
+  async listProposals(): Promise<DerivedProposal[]> {
+    await this.ensureProductionAdapter();
+    return listWheelProposals(this.requireGateway().adapter);
+  }
+
+  async proposeAndQueue(input: {
+    userId: string;
+    accountId: string;
+    underlying: string;
+    choice: string;
+    nowIso: string;
+  }): Promise<GatewayResult> {
+    await this.ensureProductionAdapter();
+    let derived;
+    try {
+      derived = await deriveProposal(
+        this.requireGateway().adapter,
+        input.underlying,
+        input.choice,
+      );
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : "proposal refused");
+    }
+    const { intentIdempotencyKeyFromPayload } = await import("../gateway/idempotency");
+    const idempotencyKey = await intentIdempotencyKeyFromPayload({
+      user_id: input.userId,
+      account_id: input.accountId,
+      symbol: derived.symbol,
+      underlying: derived.underlying,
+      side: derived.side,
+      qty: derived.qty,
+      intent_type: derived.intentType,
+    });
+    return this.requestOrderFromClient(
+      {
+        userId: input.userId,
+        accountId: input.accountId,
+        symbol: derived.symbol,
+        qty: derived.qty,
+        side: derived.side,
+        intentType: derived.intentType,
+        idempotencyKey,
+      },
+      input.nowIso,
+    );
+  }
+
   async requestOrderFromClient(
-    request: ClientOrderRequest,
+    request: ServerOrderRequest,
     nowIso: string,
   ): Promise<GatewayResult> {
     await this.applyGlobalKillSwitch();
@@ -457,14 +529,16 @@ export class TradingAccount extends DurableObject<Env> {
     if (!entry) {
       throw new Error("ledger entry missing for approval");
     }
-    const payload = entry.intentPayload ?? {};
     const built = await this.serverInputs(
       {
         userId: input.userId,
         accountId: entry.accountId,
         symbol: entry.symbol,
         qty: entry.qty,
-        side: String(payload.side ?? "sell"),
+        side:
+          entry.intentType === "close_position" || entry.intentType === "liquidate"
+            ? "buy"
+            : "sell",
         intentType: entry.intentType,
         idempotencyKey: entry.clientOrderId,
       },
@@ -517,6 +591,19 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async reconcile(nowIso: string): Promise<GatewayResult[]> {
+    try {
+      await this.ensureProductionAdapter();
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : "cannot reconcile";
+      return [
+        {
+          status: "submitting",
+          clientOrderId: "",
+          reasons: [`cannot reconcile: ${reason}`],
+          idempotentReplay: true,
+        },
+      ];
+    }
     const results = await this.requireGateway().reconcileSubmittingOrders(
       undefined,
       new Date(nowIso),
@@ -581,6 +668,16 @@ export class TradingAccount extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     const now = new Date();
+    try {
+      await this.ensureProductionAdapter();
+    } catch (error) {
+      await this.ctx.storage.put(
+        "reconcile_error",
+        error instanceof Error ? error.message : "cannot reconcile",
+      );
+      await this.scheduleAlarm();
+      return;
+    }
     const gateway = this.requireGateway();
     const meta = this.readMeta();
     if (meta) {
@@ -595,7 +692,7 @@ export class TradingAccount extends DurableObject<Env> {
       }
     }
     await this.submitApprovedOrders(now.toISOString());
-    await gateway.reconcileSubmittingOrders(undefined, now);
+    await this.reconcile(now.toISOString());
     await this.persist();
     await this.scheduleAlarm();
   }

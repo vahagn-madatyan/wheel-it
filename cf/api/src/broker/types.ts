@@ -49,9 +49,12 @@ export interface BrokerAdapter {
     symbol: string,
     clientOrderId: string,
     limitPrice: number,
+    qty: number,
+    side: string,
   ): Promise<BrokerOrder>;
   getPositions(): Promise<BrokerPosition[]>;
   getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
   getQuote(symbol: string): Promise<Quote>;
   getAccount(): Promise<BrokerAccount>;
+  listContracts(underlying: string, right: "P" | "C"): Promise<string[]>;
 }

@@ -60,6 +60,7 @@ export class RiskEngine {
     if (intent.qty <= 0) {
       reject(decision, "quantity must be positive");
     }
+    this.assertSideMatchesIntent(intent, decision);
 
     if (intent.intentType === "sell_put" || intent.intentType === "sell_call") {
       this.evaluateOpening(intent, context, decision);
@@ -72,6 +73,20 @@ export class RiskEngine {
       reject(decision, `unknown intent_type: ${intent.intentType}`);
     }
     return decision;
+  }
+
+  private assertSideMatchesIntent(intent: OrderIntent, decision: RiskDecision): void {
+    if (intent.intentType === "sell_put" || intent.intentType === "sell_call") {
+      if (intent.side.toLowerCase() !== "sell") {
+        reject(decision, "side does not match opening intent");
+      }
+      return;
+    }
+    if (intent.intentType === "liquidate" || intent.intentType === "close_position") {
+      if (intent.side.toLowerCase() !== "buy") {
+        reject(decision, "side does not match close intent");
+      }
+    }
   }
 
   private evaluateOpening(

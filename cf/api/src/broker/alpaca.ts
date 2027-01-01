@@ -107,16 +107,34 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
     symbol: string,
     clientOrderId: string,
     limitPrice: number,
+    qty: number,
+    side: string,
   ): Promise<BrokerOrder> {
     return this.submitOrder({
       symbol,
-      qty: 1,
-      side: "buy",
+      qty,
+      side,
       clientOrderId,
       orderType: "limit",
       timeInForce: "day",
       limitPrice,
     });
+  }
+
+  async listContracts(underlying: string, right: "P" | "C"): Promise<string[]> {
+    const response = await fetch(
+      `${this.baseUrl}/v2/options/contracts?underlying_symbols=${encodeURIComponent(underlying)}&type=${right === "P" ? "put" : "call"}&limit=20`,
+      { headers: this.headers() },
+    );
+    if (!response.ok) {
+      return [];
+    }
+    const body = (await response.json()) as {
+      option_contracts?: Array<{ symbol?: string }>;
+    };
+    return (body.option_contracts ?? [])
+      .map((row) => String(row.symbol ?? ""))
+      .filter(Boolean);
   }
 
   async getPositions(): Promise<BrokerPosition[]> {

@@ -12,7 +12,7 @@ export class MissingRiskSource extends Error {
   }
 }
 
-export interface ClientOrderRequest {
+export interface ServerOrderRequest {
   userId: string;
   accountId: string;
   symbol: string;
@@ -23,7 +23,7 @@ export interface ClientOrderRequest {
 }
 
 export async function buildServerRiskInputs(input: {
-  request: ClientOrderRequest;
+  request: ServerOrderRequest;
   adapter: BrokerAdapter;
   earnings: EarningsProvider;
   ledger: OrderLedger;
@@ -62,8 +62,29 @@ export async function buildServerRiskInputs(input: {
     }
   }
   const open = positions.filter((pos) => Number(pos.qty) !== 0);
+  if (
+    input.request.intentType === "close_position" ||
+    input.request.intentType === "liquidate"
+  ) {
+    const held = open.find((pos) => pos.symbol === input.request.symbol);
+    if (!held) {
+      throw new MissingRiskSource("close_position requires a held position; fail closed");
+    }
+    if (input.request.qty > Math.abs(Number(held.qty))) {
+      throw new MissingRiskSource("close qty exceeds held qty; fail closed");
+    }
+    if (Number(held.qty) < 0 && input.request.side !== "buy") {
+      throw new MissingRiskSource("close side must match the held short; fail closed");
+    }
+  }
   const contractsOnSymbol = open
-    .filter((pos) => pos.symbol === input.request.symbol)
+    .filter((pos) => {
+      try {
+        return parseContract(pos.symbol).underlying === underlying;
+      } catch {
+        return pos.symbol === underlying;
+      }
+    })
     .reduce((sum, pos) => sum + Math.abs(Number(pos.qty)), 0);
   const dailyNotionalUsed = input.ledger
     .listForUser(input.request.userId)

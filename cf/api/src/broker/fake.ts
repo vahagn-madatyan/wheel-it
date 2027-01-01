@@ -58,6 +58,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
     symbol: string,
     clientOrderId: string,
     limitPrice: number,
+    qty = 1,
+    side = "buy",
   ): Promise<BrokerOrder> {
     const existing = this.orders.get(clientOrderId);
     if (existing) {
@@ -69,8 +71,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       clientOrderId,
       brokerOrderId: `fake-close-${this.closeCalls}`,
       symbol,
-      qty: 0,
-      side: "close",
+      qty,
+      side,
       status: "accepted",
       submittedAt: new Date(),
       orderType: "limit",
@@ -106,6 +108,10 @@ export class FakeBrokerAdapter implements BrokerAdapter {
         : new Date(),
       delta: -0.2,
     };
+  }
+
+  async listContracts(underlying: string, right: "P" | "C"): Promise<string[]> {
+    return [`${underlying.toUpperCase()}260717${right}00050000`];
   }
 
   async getAccount(): Promise<BrokerAccount> {

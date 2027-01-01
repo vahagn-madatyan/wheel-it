@@ -51,4 +51,28 @@ describe("production wiring and broker bypass", () => {
     expect(durable).toContain("oauth_token");
     expect(durable).not.toContain('apiKey: "unused"');
   });
+
+  it("never constructs the fake broker adapter in production restore", () => {
+    const durable = readFileSync(join(ROOT, "src/durable/TradingAccount.ts"), "utf8");
+    expect(durable).toContain("FailClosedBrokerAdapter");
+    expect(durable).toContain('this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local"');
+    const restore = durable.slice(durable.indexOf("private restore"), durable.indexOf("private riskConfig"));
+    expect(restore).not.toContain("new FakeBrokerAdapter");
+  });
+
+  it("refreshes the calendar without decrypting a user token", () => {
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    const refresh = index.slice(index.indexOf("async function refreshCalendar"), index.indexOf("async function resolveAccountId"));
+    expect(refresh).not.toContain("oauth_token");
+    expect(refresh).not.toContain("decryptSecret");
+    expect(refresh).toContain("ALPACA_CALENDAR_KEY_ID");
+  });
+
+  it("reads PAPER_ONLY into the risk config and refuses a live boot", () => {
+    const durable = readFileSync(join(ROOT, "src/durable/TradingAccount.ts"), "utf8");
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    expect(durable).toContain("paperOnly: this.env.PAPER_ONLY");
+    expect(index).toContain("PAPER_ONLY");
+    expect(index).toContain("LIVE_TRADING_OPT_IN");
+  });
 });
