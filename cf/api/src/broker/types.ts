@@ -3,6 +3,7 @@ export interface BrokerOrder {
   brokerOrderId: string;
   symbol: string;
   qty: number;
+  filledQty?: number;
   side: string;
   status: string;
   submittedAt: Date;

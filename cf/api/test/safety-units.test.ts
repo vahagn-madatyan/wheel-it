@@ -226,6 +226,48 @@ describe("unit safety regressions", () => {
     expect(submit.status).toBe("rejected");
   });
 
+  it("counts only the remaining quantity of a partial fill", async () => {
+    const { collectExposure } = await import("../src/sources");
+    const exposure = collectExposure({
+      positions: [
+        {
+          symbol: "AAPL260717P00050000",
+          qty: -1,
+          assetClass: "us_option",
+          avgEntryPrice: 1.25,
+        },
+      ],
+      ledger: [
+        {
+          clientOrderId: "partial-1",
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          intentType: "sell_put",
+          qty: 2,
+          notional: 10000,
+          status: "submitted",
+          createdAt: NOW,
+          rejectReasons: [],
+        },
+      ],
+      openOrders: [
+        {
+          clientOrderId: "partial-1",
+          brokerOrderId: "brk-1",
+          symbol: "AAPL260717P00050000",
+          qty: 2,
+          filledQty: 1,
+          side: "sell",
+          status: "partially_filled",
+          submittedAt: NOW,
+          orderType: "limit",
+        },
+      ],
+    });
+    expect(exposure.contractsOnUnderlying("AAPL")).toBe(2);
+  });
+
   it("refuses a buy side on an opening submit and a close without a held short", async () => {
     const adapter = new FakeBrokerAdapter(true);
     await expect(

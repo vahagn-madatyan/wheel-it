@@ -66,8 +66,17 @@ export function collectExposure(input: {
   dailyNotionalUsed: number;
 } {
   const open = input.positions.filter((pos) => Number(pos.qty) !== 0);
-  const positionSymbols = new Set(open.map((pos) => pos.symbol));
   const working = new Map<string, WorkingOrder>();
+  const brokerByKey = new Map<string, BrokerOrder>();
+  for (const order of input.openOrders) {
+    const key = order.clientOrderId || `broker:${order.brokerOrderId}`;
+    if (key) {
+      brokerByKey.set(key, order);
+    }
+    if (order.brokerOrderId) {
+      brokerByKey.set(`broker:${order.brokerOrderId}`, order);
+    }
+  }
 
   for (const entry of input.ledger) {
     if (entry.clientOrderId === input.excludeClientOrderId) {
@@ -76,15 +85,19 @@ export function collectExposure(input: {
     if (!isWorkingLedgerStatus(entry.status)) {
       continue;
     }
-    if (entry.status === "submitted" && positionSymbols.has(entry.symbol)) {
+    const matched = brokerByKey.get(entry.clientOrderId);
+    const remaining = matched
+      ? remainingQty(matched)
+      : Math.abs(entry.qty);
+    if (remaining <= 0) {
       continue;
     }
     working.set(entry.clientOrderId, {
       clientOrderId: entry.clientOrderId,
       symbol: entry.symbol,
-      qty: entry.qty,
+      qty: remaining,
       intentType: entry.intentType,
-      notional: entry.notional,
+      notional: orderNotional(entry.symbol, remaining) || entry.notional,
     });
   }
 
@@ -95,19 +108,20 @@ export function collectExposure(input: {
     if (isTerminalBrokerStatus(order.status)) {
       continue;
     }
-    if (positionSymbols.has(order.symbol) && order.status.toLowerCase() === "filled") {
+    const remaining = remainingQty(order);
+    if (remaining <= 0) {
       continue;
     }
-    const key = order.clientOrderId || `broker:${order.brokerOrderId || order.symbol}`;
-    if (working.has(key)) {
+    const key = order.clientOrderId || `broker:${order.brokerOrderId}`;
+    if (!key || working.has(key) || (order.brokerOrderId && working.has(`broker:${order.brokerOrderId}`))) {
       continue;
     }
     working.set(key, {
       clientOrderId: key,
       symbol: order.symbol,
-      qty: Math.abs(Number(order.qty)),
+      qty: remaining,
       intentType: order.side.toLowerCase() === "sell" ? "sell_put" : "working",
-      notional: orderNotional(order.symbol, order.qty),
+      notional: orderNotional(order.symbol, remaining),
     });
   }
 
@@ -263,4 +277,10 @@ function orderNotional(symbol: string, qty: number): number {
   } catch {
     return 0;
   }
+}
+
+function remainingQty(order: BrokerOrder): number {
+  const qty = Math.abs(Number(order.qty));
+  const filled = Math.abs(Number(order.filledQty ?? 0));
+  return Math.max(0, qty - filled);
 }

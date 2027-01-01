@@ -159,6 +159,7 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
       brokerOrderId: String(row.id ?? ""),
       symbol: String(row.symbol ?? ""),
       qty: Number(row.qty ?? 0),
+      filledQty: Number(row.filled_qty ?? 0),
       side: String(row.side ?? ""),
       status: String(row.status ?? ""),
       submittedAt: new Date(),

@@ -336,9 +336,10 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       }),
     });
     await queue("acct-real");
-    const response = await SELF.fetch("https://example.com/api/account", {
-      headers: headers("acct-real"),
-    });
+    const response = await SELF.fetch(
+      "https://example.com/api/account?test_buying_power=12345",
+      { headers: headers("acct-real") },
+    );
     expect(response.status).toBe(200);
     const body = (await response.json()) as {
       available: boolean;
@@ -346,8 +347,79 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       cash: number;
     };
     expect(body.available).toBe(true);
-    expect(body.buying_power).toBe(10000);
-    expect(body.cash).toBe(10000);
+    expect(body.buying_power).toBe(12345);
+    expect(body.cash).toBe(12345);
+  });
+
+  it("allows only one of two concurrent proposals for the same underlying", async () => {
+    await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("concurrent-propose"),
+    });
+    const slow = { "X-Wheel-Test-Slow-Open-Orders": "40" };
+    const [first, second] = await Promise.all([
+      queue("concurrent-propose", {}, slow),
+      queue("concurrent-propose", {}, slow),
+    ]);
+    const bodies = await Promise.all([first.json(), second.json()]) as Array<{
+      status?: string;
+    }>;
+    const pending = bodies.filter((body) => body.status === "pending_approval");
+    const rejected = bodies.filter((body) => body.status === "rejected");
+    expect(pending).toHaveLength(1);
+    expect(rejected).toHaveLength(1);
+  });
+
+  it("allows only one of two concurrent submits for the same approval", async () => {
+    const queued = await queue("concurrent-submit");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("concurrent-submit", { "X-Wheel-Test-Defer-Submit": "1" }),
+      },
+    );
+    const slow = { "X-Wheel-Test-Slow-Open-Orders": "40" };
+    const [first, second] = await Promise.all([
+      SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+        method: "POST",
+        headers: headers("concurrent-submit", slow),
+      }),
+      SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+        method: "POST",
+        headers: headers("concurrent-submit", slow),
+      }),
+    ]);
+    const bodies = await Promise.all([first.json(), second.json()]) as Array<{
+      status?: string;
+    }>;
+    expect(bodies.some((body) => body.status === "submitted")).toBe(true);
+    const orders = await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("concurrent-submit"),
+    });
+    const listed = (await orders.json()) as { orders: Array<{ status: string }> };
+    expect(listed.orders.filter((row) => row.status === "submitted")).toHaveLength(1);
+  });
+
+  it("fails closed when open orders cannot be fetched at creation or submit", async () => {
+    const created = await queue(
+      "open-orders-create",
+      {},
+      { "X-Wheel-Test-Fail-Open-Orders": "1" },
+    );
+    expect(created.status).toBe(409);
+    const queued = await queue("open-orders-submit");
+    const pending = (await queued.json()) as { approval_id: string };
+    const submitted = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("open-orders-submit", {
+          "X-Wheel-Test-Fail-Open-Orders": "1",
+        }),
+      },
+    );
+    expect(submitted.status).toBe(409);
   });
 
   it("rejects a free-form order POST", async () => {

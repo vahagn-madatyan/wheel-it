@@ -460,7 +460,7 @@ async function resolveAccountId(
 
 async function stubFor(env: Env, userId: string, accountId: string) {
   const owned = await getOwnedAccount(env.DB, userId, accountId);
-  if (!owned) {
+  if (!owned || owned.budget == null || !Number.isFinite(Number(owned.budget))) {
     return null;
   }
   const id = env.TRADING_ACCOUNT.idFromName(tradingAccountId(userId, accountId));
@@ -472,7 +472,7 @@ async function stubFor(env: Env, userId: string, accountId: string) {
     accountId,
     paper: true,
     liveOptIn: false,
-    budget: Number(owned.budget ?? 10_000),
+    budget: Number(owned.budget),
   });
   return stub;
 }
@@ -540,6 +540,8 @@ async function handleCreateProposal(
       ...(holdShares ? { holdShares } : {}),
       ...(cost ? { shareCostBasis: Number(cost) } : {}),
       ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
+      failOpenOrders: request.headers.get("X-Wheel-Test-Fail-Open-Orders") === "1",
+      openOrdersDelayMs: Number(request.headers.get("X-Wheel-Test-Slow-Open-Orders") ?? 0),
     });
   }
   const now = testNow(request, env);
@@ -658,6 +660,8 @@ async function handleApprove(
       missingAccount: missing === "account",
       missingEarnings: missing === "earnings",
       ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
+      failOpenOrders: request.headers.get("X-Wheel-Test-Fail-Open-Orders") === "1",
+      openOrdersDelayMs: Number(request.headers.get("X-Wheel-Test-Slow-Open-Orders") ?? 0),
     });
   }
   try {
@@ -665,7 +669,14 @@ async function handleApprove(
       await stub.reject(approvalId, userId, now.toISOString());
       return json({ status: "rejected", approval_id: approvalId });
     }
-    await stub.approve(approvalId, userId, now.toISOString());
+    try {
+      await stub.approve(approvalId, userId, now.toISOString());
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (!message.includes("approved")) {
+        throw error;
+      }
+    }
     const defer =
       env.ENVIRONMENT === "test" &&
       request.headers.get("X-Wheel-Test-Defer-Submit") === "1";
@@ -798,6 +809,16 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
+  }
+  if (env.ENVIRONMENT === "test") {
+    const buyingPower = url.searchParams.get("test_buying_power");
+    if (buyingPower) {
+      await stub.configureTestSources({
+        accountBuyingPower: Number(buyingPower),
+        accountCash: Number(buyingPower),
+        accountEquity: Number(buyingPower),
+      });
+    }
   }
   try {
     const snap = await stub.accountSnapshot();

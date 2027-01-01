@@ -43,6 +43,7 @@ export class TradingAccount extends DurableObject<Env> {
   private adapter: BrokerAdapter | null = null;
   private earnings: EarningsProvider = new FailClosedEarningsProvider();
   private testEarnings = new TestEarningsProvider();
+  private chain: Promise<void> = Promise.resolve();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -236,7 +237,7 @@ export class TradingAccount extends DurableObject<Env> {
     }
     this.sql().exec(
       "INSERT OR REPLACE INTO meta (k, v) VALUES ('account', ?)",
-      JSON.stringify({ ...meta, budget: meta.budget ?? 10_000 }),
+      JSON.stringify({ ...meta, budget: requireBudget(meta.budget) }),
     );
   }
 
@@ -250,6 +251,11 @@ export class TradingAccount extends DurableObject<Env> {
     shareCostBasis?: number;
     quoteBid?: number;
     quoteAsk?: number;
+    failOpenOrders?: boolean;
+    openOrdersDelayMs?: number;
+    accountBuyingPower?: number;
+    accountCash?: number;
+    accountEquity?: number;
   }): Promise<void> {
     if (this.env.ENVIRONMENT !== "test") {
       throw new Error("test sources are not available");
@@ -259,6 +265,18 @@ export class TradingAccount extends DurableObject<Env> {
       adapter.missingQuote = Boolean(flags.missingQuote);
       adapter.staleQuote = Boolean(flags.staleQuote);
       adapter.missingAccount = Boolean(flags.missingAccount);
+      adapter.failOpenOrders = Boolean(flags.failOpenOrders);
+      adapter.openOrdersDelayMs = Number(flags.openOrdersDelayMs ?? 0);
+      if (flags.accountBuyingPower != null) {
+        adapter.account.buyingPower = flags.accountBuyingPower;
+      }
+      if (flags.accountCash != null) {
+        adapter.account.cash = flags.accountCash;
+      }
+      if (flags.accountEquity != null) {
+        adapter.account.equity = flags.accountEquity;
+        adapter.account.lastEquity = flags.accountEquity;
+      }
       if (flags.holdSymbol) {
         adapter.setPositions([
           {
@@ -429,7 +447,7 @@ export class TradingAccount extends DurableObject<Env> {
       adapter: this.requireGateway().adapter,
       earnings: this.earnings,
       ledger: this.requireGateway().ledger,
-      budget: meta.budget ?? 10_000,
+      budget: requireBudget(meta.budget),
       now,
     });
     if (this.env.ENVIRONMENT === "test") {
@@ -461,7 +479,26 @@ export class TradingAccount extends DurableObject<Env> {
     return listWheelProposals(this.requireGateway().adapter);
   }
 
+  private withAccountLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
   async proposeAndQueue(input: {
+    userId: string;
+    accountId: string;
+    underlying: string;
+    choice: string;
+    nowIso: string;
+  }): Promise<GatewayResult> {
+    return this.withAccountLock(() => this.proposeAndQueueLocked(input));
+  }
+
+  private async proposeAndQueueLocked(input: {
     userId: string;
     accountId: string;
     underlying: string;
@@ -541,7 +578,7 @@ export class TradingAccount extends DurableObject<Env> {
       cash: account.cash,
       equity: account.equity,
       capitalAtRisk,
-      budget: meta.budget ?? 10_000,
+      budget: requireBudget(meta.budget),
     };
   }
 
@@ -596,6 +633,14 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async submitApproved(input: {
+    userId: string;
+    approvalId: string;
+    nowIso: string;
+  }): Promise<GatewayResult> {
+    return this.withAccountLock(() => this.submitApprovedLocked(input));
+  }
+
+  private async submitApprovedLocked(input: {
     userId: string;
     approvalId: string;
     nowIso: string;
@@ -786,4 +831,11 @@ export class TradingAccount extends DurableObject<Env> {
   private async scheduleAlarm(): Promise<void> {
     await this.ctx.storage.setAlarm(Date.now() + 1_000);
   }
+}
+
+function requireBudget(budget: number | null | undefined): number {
+  if (budget == null || !Number.isFinite(Number(budget))) {
+    throw new Error("account budget missing; fail closed");
+  }
+  return Number(budget);
 }

@@ -26,6 +26,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   missingQuote = false;
   staleQuote = false;
   missingAccount = false;
+  failOpenOrders = false;
+  openOrdersDelayMs = 0;
 
   constructor(readonly paper = true) {}
 
@@ -46,6 +48,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       brokerOrderId: `fake-${this.submitCalls}`,
       symbol: request.symbol,
       qty: request.qty,
+      filledQty: 0,
       side: request.side,
       status: "accepted",
       submittedAt: new Date(),
@@ -75,6 +78,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       brokerOrderId: `fake-close-${this.closeCalls}`,
       symbol,
       qty,
+      filledQty: 0,
       side,
       status: "accepted",
       submittedAt: new Date(),
@@ -119,6 +123,12 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   }
 
   async getOpenOrders(): Promise<BrokerOrder[]> {
+    if (this.openOrdersDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.openOrdersDelayMs));
+    }
+    if (this.failOpenOrders) {
+      throw new Error("open orders unavailable; fail closed");
+    }
     return [...this.orders.values()].filter(
       (order) =>
         !["filled", "canceled", "cancelled", "expired", "rejected"].includes(
