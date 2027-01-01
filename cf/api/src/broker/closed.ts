@@ -36,4 +36,7 @@ export class FailClosedBrokerAdapter implements BrokerAdapter {
   async listContracts(): Promise<string[]> {
     return [];
   }
+  async getOpenOrders(): Promise<BrokerOrder[]> {
+    this.refuse();
+  }
 }

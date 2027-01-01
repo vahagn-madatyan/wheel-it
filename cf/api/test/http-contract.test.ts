@@ -280,6 +280,76 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     expect(params.buying_power).toBe(10000);
   });
 
+  it("refuses a second opening proposal after an unfilled submit", async () => {
+    const queued = await queue("working-unfilled");
+    const pending = (await queued.json()) as { approval_id: string };
+    const approved = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      { method: "POST", headers: headers("working-unfilled") },
+    );
+    expect(approved.status).toBe(200);
+    expect(((await approved.json()) as { status: string }).status).toBe("submitted");
+    const second = await queue("working-unfilled");
+    const body = (await second.json()) as { status: string; reasons?: string[] };
+    expect(body.status).toBe("rejected");
+    expect((body.reasons ?? []).join(" ")).toMatch(/contracts per symbol/);
+  });
+
+  it("refuses submit of a second opening order while the first is working", async () => {
+    const first = await queue("working-submit");
+    const firstPending = (await first.json()) as { approval_id: string };
+    const submitted = await SELF.fetch(
+      `https://example.com/api/approvals/${firstPending.approval_id}/approve`,
+      { method: "POST", headers: headers("working-submit") },
+    );
+    expect(((await submitted.json()) as { status: string }).status).toBe("submitted");
+    const second = await queue("working-submit");
+    expect(((await second.json()) as { status: string }).status).toBe("rejected");
+  });
+
+  it("requires an owned account_id when screening with multiple accounts", async () => {
+    await queue("multi-budget");
+    const bindings = env as unknown as Env;
+    await bindings.DB.prepare(
+      `INSERT INTO account_settings
+       (user_id, account_id, paper, live_trading_opt_in, budget, kill_switch, auto_approve, created_at, updated_at)
+       VALUES (?, ?, 1, 0, 8000, 0, 0, ?, ?)`,
+    )
+      .bind("multi-budget", "acct-two", new Date().toISOString(), new Date().toISOString())
+      .run();
+    const response = await SELF.fetch("https://example.com/api/screen/puts", {
+      method: "POST",
+      headers: headers("multi-budget"),
+      body: JSON.stringify({ symbols: ["AAPL"], buying_power: 50000 }),
+    });
+    expect(response.status).toBe(409);
+  });
+
+  it("returns broker account values instead of hardcoded balances", async () => {
+    await SELF.fetch("https://example.com/api/keys/alpaca", {
+      method: "POST",
+      headers: headers("acct-real"),
+      body: JSON.stringify({
+        key_value: "AKTEST123",
+        key_name: "api_key",
+        is_paper: true,
+      }),
+    });
+    await queue("acct-real");
+    const response = await SELF.fetch("https://example.com/api/account", {
+      headers: headers("acct-real"),
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      available: boolean;
+      buying_power: number;
+      cash: number;
+    };
+    expect(body.available).toBe(true);
+    expect(body.buying_power).toBe(10000);
+    expect(body.cash).toBe(10000);
+  });
+
   it("rejects a free-form order POST", async () => {
     const response = await SELF.fetch("https://example.com/api/orders", {
       method: "POST",

@@ -1,3 +1,4 @@
+import { assertBuyToClose, assertOpeningSide } from "./sides";
 import type {
   BrokerAccount,
   BrokerAdapter,
@@ -33,6 +34,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   }
 
   async submitOrder(request: SubmitOrderRequest): Promise<BrokerOrder> {
+    assertOpeningSide(request.side);
     const existing = this.orders.get(request.clientOrderId);
     if (existing) {
       return existing;
@@ -61,6 +63,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
     qty = 1,
     side = "buy",
   ): Promise<BrokerOrder> {
+    await assertBuyToClose(this, symbol, side);
     const existing = this.orders.get(clientOrderId);
     if (existing) {
       return existing;
@@ -113,6 +116,15 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   async listContracts(underlying: string, right: "P" | "C"): Promise<string[]> {
     const root = underlying.toUpperCase();
     return [`${root}260717${right}00050000`, `${root}260717${right}00055000`];
+  }
+
+  async getOpenOrders(): Promise<BrokerOrder[]> {
+    return [...this.orders.values()].filter(
+      (order) =>
+        !["filled", "canceled", "cancelled", "expired", "rejected"].includes(
+          order.status.toLowerCase(),
+        ),
+    );
   }
 
   async getAccount(): Promise<BrokerAccount> {

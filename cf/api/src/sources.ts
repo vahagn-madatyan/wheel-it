@@ -1,6 +1,6 @@
-import type { BrokerAdapter } from "./broker/types";
+import type { BrokerAdapter, BrokerOrder, BrokerPosition } from "./broker/types";
 import type { EarningsProvider } from "./earnings";
-import type { OrderLedger } from "./ledger/memory";
+import type { LedgerEntry, OrderLedger } from "./ledger/memory";
 import type { OrderIntent, RiskContext } from "./risk/engine";
 import { parseContract } from "./wheel/state";
 
@@ -20,6 +20,123 @@ export interface ServerOrderRequest {
   side: string;
   intentType: string;
   idempotencyKey: string;
+}
+
+const TERMINAL_LEDGER = new Set([
+  "rejected",
+  "expired",
+  "canceled",
+  "cancelled",
+  "filled",
+]);
+const TERMINAL_BROKER = new Set([
+  "filled",
+  "canceled",
+  "cancelled",
+  "expired",
+  "rejected",
+  "replaced",
+  "done_for_day",
+]);
+
+export function isTerminalBrokerStatus(status: string): boolean {
+  return TERMINAL_BROKER.has(status.toLowerCase());
+}
+
+export function isWorkingLedgerStatus(status: string): boolean {
+  return !TERMINAL_LEDGER.has(status.toLowerCase());
+}
+
+interface WorkingOrder {
+  clientOrderId: string;
+  symbol: string;
+  qty: number;
+  intentType: string;
+  notional: number;
+}
+
+export function collectExposure(input: {
+  positions: BrokerPosition[];
+  ledger: LedgerEntry[];
+  openOrders: BrokerOrder[];
+  excludeClientOrderId?: string;
+}): {
+  openPositions: number;
+  contractsOnUnderlying: (underlying: string) => number;
+  dailyNotionalUsed: number;
+} {
+  const open = input.positions.filter((pos) => Number(pos.qty) !== 0);
+  const positionSymbols = new Set(open.map((pos) => pos.symbol));
+  const working = new Map<string, WorkingOrder>();
+
+  for (const entry of input.ledger) {
+    if (entry.clientOrderId === input.excludeClientOrderId) {
+      continue;
+    }
+    if (!isWorkingLedgerStatus(entry.status)) {
+      continue;
+    }
+    if (entry.status === "submitted" && positionSymbols.has(entry.symbol)) {
+      continue;
+    }
+    working.set(entry.clientOrderId, {
+      clientOrderId: entry.clientOrderId,
+      symbol: entry.symbol,
+      qty: entry.qty,
+      intentType: entry.intentType,
+      notional: entry.notional,
+    });
+  }
+
+  for (const order of input.openOrders) {
+    if (order.clientOrderId && order.clientOrderId === input.excludeClientOrderId) {
+      continue;
+    }
+    if (isTerminalBrokerStatus(order.status)) {
+      continue;
+    }
+    if (positionSymbols.has(order.symbol) && order.status.toLowerCase() === "filled") {
+      continue;
+    }
+    const key = order.clientOrderId || `broker:${order.brokerOrderId || order.symbol}`;
+    if (working.has(key)) {
+      continue;
+    }
+    working.set(key, {
+      clientOrderId: key,
+      symbol: order.symbol,
+      qty: Math.abs(Number(order.qty)),
+      intentType: order.side.toLowerCase() === "sell" ? "sell_put" : "working",
+      notional: orderNotional(order.symbol, order.qty),
+    });
+  }
+
+  const workingOrders = [...working.values()];
+  const workingOpens = workingOrders.filter(
+    (order) => order.intentType !== "close_position" && order.intentType !== "liquidate",
+  );
+
+  return {
+    openPositions: open.length + workingOpens.length,
+    contractsOnUnderlying: (underlying: string) => {
+      const brokerContracts = open
+        .filter((pos) => {
+          try {
+            return parseContract(pos.symbol).underlying === underlying;
+          } catch {
+            return false;
+          }
+        })
+        .reduce((sum, pos) => sum + Math.abs(Number(pos.qty)), 0);
+      const workingContracts = workingOpens
+        .filter((order) => underlyingOf(order.symbol) === underlying)
+        .reduce((sum, order) => sum + Math.abs(order.qty), 0);
+      return brokerContracts + workingContracts;
+    },
+    dailyNotionalUsed:
+      open.reduce((sum, pos) => sum + positionNotional(pos), 0) +
+      workingOrders.reduce((sum, order) => sum + order.notional, 0),
+  };
 }
 
 export async function buildServerRiskInputs(input: {
@@ -44,6 +161,12 @@ export async function buildServerRiskInputs(input: {
     throw new MissingRiskSource("account equity or P&L missing; fail closed");
   }
   const positions = await input.adapter.getPositions();
+  let openOrders: BrokerOrder[];
+  try {
+    openOrders = await input.adapter.getOpenOrders();
+  } catch {
+    throw new MissingRiskSource("open orders unavailable; fail closed");
+  }
   let underlying = input.request.symbol;
   let strike: number | null = null;
   let expiry = "";
@@ -77,34 +200,12 @@ export async function buildServerRiskInputs(input: {
       throw new MissingRiskSource("close side must match the held short; fail closed");
     }
   }
-  const activeLedger = input.ledger
-    .listForUser(input.request.userId)
-    .filter((entry) =>
-      ["pending_approval", "approved", "submitting"].includes(entry.status),
-    )
-    .filter((entry) => entry.clientOrderId !== input.request.idempotencyKey);
-  const brokerContracts = open
-    .filter((pos) => {
-      try {
-        return parseContract(pos.symbol).underlying === underlying;
-      } catch {
-        return false;
-      }
-    })
-    .reduce((sum, pos) => sum + Math.abs(Number(pos.qty)), 0);
-  const pendingContracts = activeLedger
-    .filter((entry) =>
-      ["sell_put", "sell_call"].includes(entry.intentType) &&
-      underlyingOf(entry.symbol) === underlying,
-    )
-    .reduce((sum, entry) => sum + Math.abs(entry.qty), 0);
-  const contractsOnSymbol = brokerContracts + pendingContracts;
-  const brokerNotional = open.reduce((sum, pos) => sum + positionNotional(pos), 0);
-  const pendingNotional = activeLedger.reduce((sum, entry) => sum + entry.notional, 0);
-  const dailyNotionalUsed = brokerNotional + pendingNotional;
-  const pendingOpens = activeLedger.filter((entry) =>
-    ["sell_put", "sell_call"].includes(entry.intentType),
-  ).length;
+  const exposure = collectExposure({
+    positions,
+    ledger: input.ledger.listForUser(input.request.userId),
+    openOrders,
+    excludeClientOrderId: input.request.idempotencyKey,
+  });
   const notional = 100 * Number(strike ?? 0);
   const intent: OrderIntent = {
     userId: input.request.userId,
@@ -128,11 +229,11 @@ export async function buildServerRiskInputs(input: {
     expiry,
   };
   const context: RiskContext = {
-    openPositions: open.length + pendingOpens,
-    contractsOnSymbol,
+    openPositions: exposure.openPositions,
+    contractsOnSymbol: exposure.contractsOnUnderlying(underlying),
     dailyPnl: account.equity - account.lastEquity,
-    dailyNotionalUsed,
-    budgetRemaining: Math.max(0, input.budget - dailyNotionalUsed),
+    dailyNotionalUsed: exposure.dailyNotionalUsed,
+    budgetRemaining: Math.max(0, input.budget - exposure.dailyNotionalUsed),
     now: input.now,
     paperAccount: true,
     liveOptIn: false,
@@ -153,5 +254,13 @@ function positionNotional(pos: { symbol: string; qty: number; avgEntryPrice: num
     return 100 * parseContract(pos.symbol).strike * Math.abs(Number(pos.qty));
   } catch {
     return Math.abs(Number(pos.qty)) * Number(pos.avgEntryPrice);
+  }
+}
+
+function orderNotional(symbol: string, qty: number): number {
+  try {
+    return 100 * parseContract(symbol).strike * Math.abs(Number(qty));
+  } catch {
+    return 0;
   }
 }

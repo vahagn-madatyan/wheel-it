@@ -149,6 +149,111 @@ describe("unit safety regressions", () => {
     expect(built.context.dailyNotionalUsed).toBe(5000);
   });
 
+  it("counts submitted unfilled orders and unknown broker states as exposure", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    await adapter.submitOrder({
+      symbol: "AAPL260717P00050000",
+      qty: 1,
+      side: "sell",
+      clientOrderId: "working-1",
+      orderType: "limit",
+      timeInForce: "day",
+      limitPrice: 1.24,
+    });
+    const { buildServerRiskInputs } = await import("../src/sources");
+    const { TestEarningsProvider } = await import("../src/earnings");
+    const { OrderLedger } = await import("../src/ledger/memory");
+    const ledger = new OrderLedger();
+    ledger.reserve({
+      clientOrderId: "working-1",
+      userId: "u",
+      accountId: "a",
+      symbol: "AAPL260717P00050000",
+      intentType: "sell_put",
+      qty: 1,
+      notional: 5000,
+      status: "submitted",
+      createdAt: NOW,
+      rejectReasons: [],
+    });
+    const built = await buildServerRiskInputs({
+      request: {
+        userId: "u",
+        accountId: "a",
+        symbol: "AAPL260717P00055000",
+        qty: 1,
+        side: "sell",
+        intentType: "sell_put",
+        idempotencyKey: "k2",
+      },
+      adapter,
+      earnings: new TestEarningsProvider(),
+      ledger,
+      budget: 10_000,
+      now: NOW,
+    });
+    expect(built.context.contractsOnSymbol).toBe(1);
+    const decision = new RiskEngine().evaluate(built.intent, built.context);
+    expect(decision.allowed).toBe(false);
+    const { makeGateway, validPutIntent } = await import("./helpers");
+    const { gateway } = makeGateway();
+    const second = validPutIntent({
+      symbol: "AAPL260717P00055000",
+      strike: 55,
+      idempotencyKey: "k2",
+    });
+    const pending = await gateway.requestOrder(second, built.context, NOW);
+    expect(pending.status).toBe("rejected");
+    const approvedSecond = validPutIntent({
+      symbol: "AAPL260717P00055000",
+      strike: 55,
+      idempotencyKey: "k3",
+    });
+    const queued = await gateway.requestOrder(
+      approvedSecond,
+      validContext(),
+      NOW,
+    );
+    gateway.approvals.approve(queued.approvalId!, "user-a", NOW);
+    gateway.ledger.markStatus("user-a", "k3", "approved");
+    const submit = await gateway.submitApprovedOrder({
+      userId: "user-a",
+      approvalId: queued.approvalId!,
+      intent: approvedSecond,
+      context: built.context,
+      now: NOW,
+    });
+    expect(submit.status).toBe("rejected");
+  });
+
+  it("refuses a buy side on an opening submit and a close without a held short", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    await expect(
+      adapter.submitOrder({
+        symbol: "AAPL260717P00050000",
+        qty: 1,
+        side: "buy",
+        clientOrderId: "bad-open",
+        orderType: "limit",
+        timeInForce: "day",
+        limitPrice: 1.24,
+      }),
+    ).rejects.toThrow(/sell_to_open/);
+    await expect(
+      adapter.closePosition("AAPL260717P00050000", "bad-close", 1.26, 1, "buy"),
+    ).rejects.toThrow(/held short/);
+  });
+
+  it("refuses to boot when PAPER_ONLY is false without live opt-in", async () => {
+    const { assertPaperOnlyBoot } = await import("../src/paperOnly");
+    expect(() =>
+      assertPaperOnlyBoot({ PAPER_ONLY: "false", LIVE_TRADING_OPT_IN: "0" }),
+    ).toThrow(/PAPER_ONLY/);
+    expect(() =>
+      assertPaperOnlyBoot({ PAPER_ONLY: "true", LIVE_TRADING_OPT_IN: "0" }),
+    ).not.toThrow();
+  });
+
   it("refuses close_position when the option is not held", async () => {
     const adapter = new FakeBrokerAdapter(true);
     const { buildServerRiskInputs } = await import("../src/sources");

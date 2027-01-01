@@ -10,6 +10,7 @@ import {
   tradingAccountId,
 } from "./db/users";
 import { MissingRiskSource } from "./sources";
+import { assertPaperOnlyBoot, PaperOnlyBootError } from "./paperOnly";
 import { ProposalError, rejectClientAuthoredFields } from "./proposals";
 import { loadAlpacaCalendar } from "./calendar/market";
 import {
@@ -81,8 +82,13 @@ export default {
     } catch (error) {
       return json({ error: redactText(String(error)) }, 500);
     }
-    if (env.PAPER_ONLY === "false" && env.LIVE_TRADING_OPT_IN !== "1") {
-      return json({ error: "refusing to boot: PAPER_ONLY is false without live opt-in" }, 503);
+    try {
+      assertPaperOnlyBoot(env);
+    } catch (error) {
+      return json(
+        { error: error instanceof Error ? error.message : "refusing to boot" },
+        503,
+      );
     }
 
     if (url.pathname === "/api/health") {
@@ -127,6 +133,7 @@ export default {
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
+    assertPaperOnlyBoot(env);
     const now = new Date();
     await refreshCalendar(env);
     const accounts = await env.DB.prepare(
@@ -322,13 +329,20 @@ async function handleVerify(
   }
 }
 
-async function accountBudget(env: Env, userId: string): Promise<number> {
-  const accountId = await resolveAccountId(env, userId, null);
+async function accountBudget(
+  env: Env,
+  userId: string,
+  requestedAccountId?: string | null,
+): Promise<number> {
+  const accountId = await resolveAccountId(env, userId, requestedAccountId);
   if (!accountId) {
-    return 10_000;
+    throw new Error("account_id is required; fail closed");
   }
   const owned = await getOwnedAccount(env.DB, userId, accountId);
-  return Number(owned?.budget ?? 10_000);
+  if (!owned || owned.budget == null) {
+    throw new Error("account budget unavailable; fail closed");
+  }
+  return Number(owned.budget);
 }
 
 async function handleScreen(
@@ -338,7 +352,10 @@ async function handleScreen(
   runType: string,
 ): Promise<Response> {
   const body = await readJson(request);
-  const budget = await accountBudget(env, userId);
+  const requestedAccount =
+    (body.account_id as string | undefined) ||
+    new URL(request.url).searchParams.get("account_id");
+  const budget = await accountBudget(env, userId, requestedAccount);
   const params: Record<string, unknown> = { ...body };
   if (runType === "put_screen") {
     const requested = Number(body.buying_power ?? budget);
@@ -350,9 +367,9 @@ async function handleScreen(
   if (runType === "call_screen") {
     delete params.cost_basis;
     const symbol = String(body.symbol ?? "").toUpperCase();
-    const accountId = await resolveAccountId(env, userId, null);
+    const accountId = await resolveAccountId(env, userId, requestedAccount);
     if (!accountId) {
-      return notFound();
+      return json({ error: "account_id is required; fail closed" }, 409);
     }
     const stub = await stubFor(env, userId, accountId);
     if (!stub) {
@@ -778,15 +795,38 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
   if (!accountId) {
     return notFound();
   }
-  return json({
-    buying_power: 10000,
-    cash: 10000,
-    portfolio_value: 10000,
-    capital_at_risk: 0,
-    paper: true,
-    live_trading_opt_in: false,
-    budget: 10000,
-  });
+  const stub = await stubFor(env, userId, accountId);
+  if (!stub) {
+    return notFound();
+  }
+  try {
+    const snap = await stub.accountSnapshot();
+    if (
+      snap.buyingPower == null ||
+      snap.cash == null ||
+      snap.equity == null
+    ) {
+      return json({ available: false, error: "account unavailable" }, 409);
+    }
+    return json({
+      available: true,
+      buying_power: snap.buyingPower,
+      cash: snap.cash,
+      portfolio_value: snap.equity,
+      capital_at_risk: snap.capitalAtRisk,
+      paper: true,
+      live_trading_opt_in: false,
+      budget: snap.budget,
+    });
+  } catch (error) {
+    return json(
+      {
+        available: false,
+        error: error instanceof Error ? error.message : "account unavailable",
+      },
+      409,
+    );
+  }
 }
 
 async function handleOauthStart(

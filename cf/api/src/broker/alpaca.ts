@@ -1,4 +1,5 @@
 import { assertNotLiveUrl, tradingBaseUrl } from "./endpoints";
+import { assertBuyToClose, assertOpeningSide } from "./sides";
 import type {
   BrokerAccount,
   BrokerAdapter,
@@ -73,6 +74,7 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
     if (request.limitPrice == null) {
       throw new MarketOrderRejected("limit price is required");
     }
+    assertOpeningSide(request.side);
     const response = await fetch(`${this.baseUrl}/v2/orders`, {
       method: "POST",
       headers: this.headers(),
@@ -110,15 +112,59 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
     qty: number,
     side: string,
   ): Promise<BrokerOrder> {
-    return this.submitOrder({
+    await assertBuyToClose(this, symbol, side);
+    if (limitPrice == null) {
+      throw new MarketOrderRejected("limit price is required");
+    }
+    const response = await fetch(`${this.baseUrl}/v2/orders`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify({
+        symbol,
+        qty: String(qty),
+        side,
+        type: "limit",
+        time_in_force: "day",
+        limit_price: String(limitPrice),
+        client_order_id: clientOrderId,
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(`broker close failed: ${response.status}`);
+    }
+    const body = (await response.json()) as Record<string, unknown>;
+    return {
+      clientOrderId,
+      brokerOrderId: String(body.id ?? ""),
       symbol,
       qty,
       side,
-      clientOrderId,
+      status: String(body.status ?? "submitted"),
+      submittedAt: new Date(),
       orderType: "limit",
-      timeInForce: "day",
       limitPrice,
+    };
+  }
+
+  async getOpenOrders(): Promise<BrokerOrder[]> {
+    const response = await fetch(`${this.baseUrl}/v2/orders?status=open`, {
+      headers: this.headers(),
     });
+    if (!response.ok) {
+      throw new Error(`open orders failed: ${response.status}`);
+    }
+    const body = (await response.json()) as Array<Record<string, unknown>>;
+    return body.map((row) => ({
+      clientOrderId: String(row.client_order_id ?? ""),
+      brokerOrderId: String(row.id ?? ""),
+      symbol: String(row.symbol ?? ""),
+      qty: Number(row.qty ?? 0),
+      side: String(row.side ?? ""),
+      status: String(row.status ?? ""),
+      submittedAt: new Date(),
+      orderType: String(row.type ?? "limit"),
+      limitPrice: row.limit_price == null ? null : Number(row.limit_price),
+    }));
   }
 
   async listContracts(underlying: string, right: "P" | "C"): Promise<string[]> {

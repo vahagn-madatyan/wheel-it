@@ -72,7 +72,18 @@ describe("production wiring and broker bypass", () => {
     const durable = readFileSync(join(ROOT, "src/durable/TradingAccount.ts"), "utf8");
     const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
     expect(durable).toContain("paperOnly: this.env.PAPER_ONLY");
-    expect(index).toContain("PAPER_ONLY");
-    expect(index).toContain("LIVE_TRADING_OPT_IN");
+    const paperOnly = readFileSync(join(ROOT, "src/paperOnly.ts"), "utf8");
+    expect(paperOnly).toContain("PAPER_ONLY");
+    expect(paperOnly).toContain("LIVE_TRADING_OPT_IN");
+    expect(index).toContain("assertPaperOnlyBoot");
+    const scheduled = index.slice(index.indexOf("async scheduled"));
+    expect(scheduled).toContain("assertPaperOnlyBoot");
+  });
+
+  it("does not hardcode account balances", () => {
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    const account = index.slice(index.indexOf("async function handleAccount"));
+    expect(account).not.toContain("buying_power: 10000");
+    expect(account).toContain("accountSnapshot");
   });
 });

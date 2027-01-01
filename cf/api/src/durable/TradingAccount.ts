@@ -27,7 +27,8 @@ import {
   type DerivedProposal,
 } from "../proposals";
 import { DEFAULT_RISK_CONFIG, type RiskConfig } from "../risk/config";
-import { updateWheelState } from "../wheel/state";
+import { assertPaperOnlyBoot } from "../paperOnly";
+import { parseContract, updateWheelState } from "../wheel/state";
 
 interface AccountMeta {
   userId: string;
@@ -473,9 +474,13 @@ export class TradingAccount extends DurableObject<Env> {
       const occupied = this.requireGateway()
         .ledger.listForUser(input.userId)
         .filter((entry) =>
-          ["pending_approval", "approved", "submitting"].includes(entry.status),
+          ["pending_approval", "approved", "submitting", "submitted"].includes(
+            entry.status,
+          ),
         )
         .map((entry) => entry.symbol);
+      const openOrders = await this.requireGateway().adapter.getOpenOrders();
+      occupied.push(...openOrders.map((order) => order.symbol));
       derived = await deriveProposal(
         this.requireGateway().adapter,
         input.underlying,
@@ -509,10 +514,42 @@ export class TradingAccount extends DurableObject<Env> {
     );
   }
 
+  async accountSnapshot(): Promise<{
+    buyingPower: number | null;
+    cash: number | null;
+    equity: number | null;
+    capitalAtRisk: number;
+    budget: number;
+  }> {
+    await this.ensureProductionAdapter();
+    const meta = this.readMeta();
+    if (!meta) {
+      throw new Error("account not initialized");
+    }
+    const account = await this.requireGateway().adapter.getAccount();
+    const positions = await this.requireGateway().adapter.getPositions();
+    const capitalAtRisk = positions.reduce((sum, pos) => {
+      try {
+        const strike = parseContract(pos.symbol).strike;
+        return sum + 100 * strike * Math.abs(Number(pos.qty));
+      } catch {
+        return sum + Math.abs(Number(pos.qty)) * Number(pos.avgEntryPrice);
+      }
+    }, 0);
+    return {
+      buyingPower: account.buyingPower,
+      cash: account.cash,
+      equity: account.equity,
+      capitalAtRisk,
+      budget: meta.budget ?? 10_000,
+    };
+  }
+
   async requestOrderFromClient(
     request: ServerOrderRequest,
     nowIso: string,
   ): Promise<GatewayResult> {
+    assertPaperOnlyBoot(this.env);
     await this.applyGlobalKillSwitch();
     let built;
     try {
@@ -563,6 +600,7 @@ export class TradingAccount extends DurableObject<Env> {
     approvalId: string;
     nowIso: string;
   }): Promise<GatewayResult> {
+    assertPaperOnlyBoot(this.env);
     await this.applyGlobalKillSwitch();
     const approval = this.requireGateway().approvals.get(input.approvalId);
     if (!approval || approval.userId !== input.userId) {
