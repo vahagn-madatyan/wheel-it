@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from apps.api.main import app
 from apps.api.services.proposals import OrderProposal, build_opening_proposal
 from apps.api.tests.conftest import TEST_USER_ID
-from core.order_gateway import OrderGateway
+from core.broker.base import BrokerPosition
 from core.broker.fake import FakeBrokerAdapter
+from core.order_gateway import OrderGateway
 from tests.phase0_helpers import valid_context
 
 PUT = "AAPL250418P00200000"
@@ -93,7 +94,8 @@ def test_call_symbol_under_sell_put_returns_4xx(
     mock_broker.return_value = _broker()
     mock_quote.return_value = (-0.20, datetime.now(timezone.utc), 1.25)
     mock_earnings.return_value = (datetime.now(timezone.utc) + timedelta(days=60)).date()
-    mock_load.return_value = OrderGateway(FakeBrokerAdapter())
+    adapter = FakeBrokerAdapter()
+    mock_load.return_value = OrderGateway(adapter)
     _seed_proposal(client, intent_type="sell_put", symbol=CALL, strike=210.0)
     resp = client.post("/api/orders", json={"proposal_id": "prop-1"})
     assert resp.status_code in {400, 409, 422}
@@ -110,7 +112,11 @@ def test_put_symbol_under_sell_call_returns_4xx(
     mock_broker.return_value = _broker([_position("AAPL", "100")])
     mock_quote.return_value = (0.20, datetime.now(timezone.utc), 1.25)
     mock_earnings.return_value = (datetime.now(timezone.utc) + timedelta(days=60)).date()
-    mock_load.return_value = OrderGateway(FakeBrokerAdapter())
+    adapter = FakeBrokerAdapter()
+    adapter.set_positions(
+        [BrokerPosition(symbol="AAPL", qty="100.0", asset_class="us_equity")]
+    )
+    mock_load.return_value = OrderGateway(adapter)
     _seed_proposal(client, intent_type="sell_call", symbol=PUT, strike=200.0)
     resp = client.post("/api/orders", json={"proposal_id": "prop-1"})
     assert resp.status_code in {400, 409, 422}

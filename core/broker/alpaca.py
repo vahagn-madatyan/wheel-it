@@ -114,7 +114,7 @@ class AlpacaBrokerAdapter:
             positions.append(
                 BrokerPosition(
                     symbol=str(getattr(pos, "symbol", "")),
-                    qty=float(getattr(pos, "qty", 0) or 0),
+                    qty=str(getattr(pos, "qty", "0") or "0"),
                     asset_class=str(getattr(pos, "asset_class", "")),
                     avg_entry_price=float(getattr(pos, "avg_entry_price", 0) or 0),
                 )

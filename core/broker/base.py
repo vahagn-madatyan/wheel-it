@@ -25,7 +25,7 @@ class BrokerOrder:
 @dataclass(frozen=True)
 class BrokerPosition:
     symbol: str
-    qty: float
+    qty: str
     asset_class: str
     avg_entry_price: float = 0.0
 

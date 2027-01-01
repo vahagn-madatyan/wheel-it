@@ -16,9 +16,7 @@ from apps.api.services.proposals import (
     CLOSE_INTENTS,
     ProposalError,
     build_close_proposal,
-    held_position,
     proposal_to_dict,
-    require_opening_right,
 )
 from apps.api.services.trading import (
     MissingRiskInput,
@@ -105,8 +103,8 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
 
     try:
         if intent_type in {"sell_put", "sell_call"}:
-            parsed_underlying, _right, parsed_strike, parsed_expiry = require_opening_right(
-                intent_type, symbol
+            parsed_underlying, _right, parsed_strike, parsed_expiry = parse_contract(
+                symbol
             )
             if parsed_underlying != underlying:
                 raise ProposalError("symbol underlying does not match proposal")
@@ -118,8 +116,6 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
             if quoted_limit is not None:
                 limit_price = quoted_limit
         elif intent_type in CLOSE_INTENTS:
-            if not held_position(positions, symbol):
-                raise ProposalError(f"position {symbol} is not held")
             try:
                 parsed_underlying, _right, strike, expiry = parse_contract(symbol)
                 underlying = parsed_underlying
@@ -184,6 +180,11 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
     except OrderGatewayError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     await persist_gateway(db, user_id, gateway, intent)
+    if result.status == "rejected":
+        raise HTTPException(
+            status_code=409,
+            detail="; ".join(result.reasons or ["order rejected"]),
+        )
     return {
         "status": result.status,
         "client_order_id": result.client_order_id,

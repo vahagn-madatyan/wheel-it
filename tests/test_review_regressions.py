@@ -66,7 +66,12 @@ def test_server_idempotency_key_is_stable_and_dedupes():
     )
     assert key_a == key_b
     gateway, adapter = make_gateway()
-    intent = valid_put_intent(idempotency_key=key_a, symbol="WHEEL270130P00045000", strike=45.0)
+    intent = valid_put_intent(
+        idempotency_key=key_a,
+        symbol="WHEEL270130P00045000",
+        underlying="WHEEL",
+        strike=45.0,
+    )
     first = gateway.request_order(intent, valid_context(), now=NOW)
     second = gateway.request_order(intent, valid_context(), now=NOW)
     assert first.status == "pending_approval"

@@ -58,7 +58,7 @@ def broker_positions_from_client(positions) -> list[BrokerPosition]:
         converted.append(
             BrokerPosition(
                 symbol=str(pos.symbol),
-                qty=float(pos.qty),
+                qty=str(pos.qty),
                 asset_class=str(getattr(pos, "asset_class", "")),
                 avg_entry_price=float(getattr(pos, "avg_entry_price", 0) or 0),
             )

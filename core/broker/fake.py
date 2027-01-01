@@ -27,7 +27,15 @@ class FakeBrokerAdapter:
         return self._paper
 
     def set_positions(self, positions: list[BrokerPosition]) -> None:
-        self._positions = list(positions)
+        self._positions = [
+            BrokerPosition(
+                symbol=pos.symbol,
+                qty=f"{float(pos.qty):.1f}",
+                asset_class=pos.asset_class,
+                avg_entry_price=pos.avg_entry_price,
+            )
+            for pos in positions
+        ]
 
     def submit_order(self, request: SubmitOrderRequest) -> BrokerOrder:
         existing = self._orders.get(request.client_order_id)
