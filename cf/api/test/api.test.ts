@@ -16,6 +16,24 @@ describe("API tenant isolation and paper defaults", () => {
     expect(response.status).toBe(401);
   });
 
+  it("returns a 500 without leaking an unexpected error message or stack", async () => {
+    const response = await SELF.fetch("https://example.com/api/health", {
+      headers: { "X-Wheel-Test-Throw": "1" },
+    });
+    expect(response.status).toBe(500);
+    const text = await response.text();
+    expect(text).not.toContain("SUPERSECRET");
+    expect(text).not.toContain("unexpected boom");
+    expect(text).not.toContain("stack");
+    const body = JSON.parse(text) as { code: string; error: string; request_id: string };
+    expect(body.code).toBe("internal_error");
+    expect(body.error).toBe("internal error");
+    expect(body.request_id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+    );
+    expect(response.headers.get("X-Request-Id")).toBe(body.request_id);
+  });
+
   it("refuses live Alpaca keys", async () => {
     const response = await SELF.fetch("https://example.com/api/keys/alpaca", {
       method: "POST",

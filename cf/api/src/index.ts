@@ -1,7 +1,6 @@
-import { authenticateRequest, AuthError } from "./auth/access";
+import { authenticateRequest } from "./auth/access";
 import { assertNotLiveUrl } from "./broker/endpoints";
 import { decryptSecret, encryptSecret, bytesToB64, b64ToBytes } from "./crypto/envelope";
-import { redactText, safeLog } from "./crypto/redact";
 import {
   ensureAccount,
   ensureUser,
@@ -9,19 +8,25 @@ import {
   listOwnedAccounts,
   tradingAccountId,
 } from "./db/users";
-import { MissingRiskSource } from "./sources";
-import { assertPaperOnlyBoot, PaperOnlyBootError } from "./paperOnly";
-import { ProposalError, rejectClientAuthoredFields } from "./proposals";
+import { assertPaperOnlyBoot } from "./paperOnly";
+import { rejectClientAuthoredFields } from "./proposals";
 import { loadAlpacaCalendar } from "./calendar/market";
 import {
   buildAuthorizeUrl,
   configuredRedirectUri,
   exchangeAuthorizationCode,
-  OauthRedirectError,
   pkceChallenge,
   randomUrlSafe,
 } from "./oauth/alpaca";
 import { TradingAccount } from "./durable/TradingAccount";
+import {
+  currentRequestId,
+  errorResponse,
+  newRequestId,
+  publicReasons,
+  responseForCaughtError,
+  runWithRequestId,
+} from "./http/errors";
 
 export { TradingAccount };
 
@@ -39,7 +44,7 @@ function json(data: unknown, status = 200): Response {
 }
 
 function notFound(): Response {
-  return json({ error: "not found" }, 404);
+  return errorResponse("not_found", "not found", 404);
 }
 
 async function readJson(request: Request): Promise<Record<string, unknown>> {
@@ -76,60 +81,8 @@ async function auditCopy(
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    try {
-      assertNotLiveUrl(env.ALPACA_TRADING_BASE_URL);
-    } catch (error) {
-      return json({ error: redactText(String(error)) }, 500);
-    }
-    try {
-      assertPaperOnlyBoot(env);
-    } catch (error) {
-      return json(
-        { error: error instanceof Error ? error.message : "refusing to boot" },
-        503,
-      );
-    }
-
-    if (url.pathname === "/api/health") {
-      return json({ status: "ok" });
-    }
-
-    if (url.pathname === "/api/alpaca/oauth/callback" && request.method === "GET") {
-      return handleOauthCallback(request, env, url);
-    }
-
-    let user;
-    try {
-      user = await authenticateRequest(request, env);
-    } catch (error) {
-      const status = error instanceof AuthError ? error.status : 401;
-      return json({ error: error instanceof Error ? error.message : "unauthorized" }, status);
-    }
-    await ensureUser(env.DB, user.userId, user.email);
-
-    try {
-      await refreshCalendar(env);
-      return await route(request, env, url, user.userId);
-    } catch (error) {
-      if (error instanceof ProposalError) {
-        return json({ error: error.message }, error.status);
-      }
-      if (
-        error instanceof MissingRiskSource ||
-        (error instanceof Error &&
-          (error.message.includes("fail closed") ||
-            error.message.includes("client cannot author") ||
-            error.message.includes("held short option")))
-      ) {
-        const status = error instanceof Error && error.message.includes("client cannot author")
-          ? 400
-          : 409;
-        return json({ error: error instanceof Error ? error.message : "fail closed" }, status);
-      }
-      safeLog(`request failed: ${error instanceof Error ? error.message : "error"}`);
-      return json({ error: "internal error" }, 500);
-    }
+    const requestId = newRequestId();
+    return runWithRequestId(requestId, () => handleFetch(request, env));
   },
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
@@ -151,6 +104,46 @@ export default {
     }
   },
 } satisfies ExportedHandler<Env>;
+
+async function handleFetch(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  try {
+    if (env.ENVIRONMENT === "test" && request.headers.get("X-Wheel-Test-Throw") === "1") {
+      throw new Error("unexpected boom: SUPERSECRET stack detail");
+    }
+    try {
+      assertNotLiveUrl(env.ALPACA_TRADING_BASE_URL);
+    } catch (error) {
+      return responseForCaughtError(error);
+    }
+    try {
+      assertPaperOnlyBoot(env);
+    } catch (error) {
+      return responseForCaughtError(error);
+    }
+
+    if (url.pathname === "/api/health") {
+      return json({ status: "ok" });
+    }
+
+    if (url.pathname === "/api/alpaca/oauth/callback" && request.method === "GET") {
+      return await handleOauthCallback(request, env, url);
+    }
+
+    let user;
+    try {
+      user = await authenticateRequest(request, env);
+    } catch (error) {
+      return responseForCaughtError(error);
+    }
+    await ensureUser(env.DB, user.userId, user.email);
+
+    await refreshCalendar(env);
+    return await route(request, env, url, user.userId);
+  } catch (error) {
+    return responseForCaughtError(error);
+  }
+}
 
 async function route(
   request: Request,
@@ -188,7 +181,7 @@ async function route(
   }
 
   if (url.pathname === "/api/orders" && request.method === "POST") {
-    return json({ error: "client cannot author order intents" }, 400);
+    return errorResponse("invalid_request", "client cannot author order intents", 400);
   }
   if (url.pathname === "/api/proposals" && request.method === "GET") {
     return handleListProposals(request, env, userId, url);
@@ -228,17 +221,17 @@ async function handleStoreKey(
   provider: string,
 ): Promise<Response> {
   if (!VALID_PROVIDERS.has(provider)) {
-    return json({ error: "invalid provider" }, 422);
+    return errorResponse("invalid_request", "invalid provider", 422);
   }
   const body = await readJson(request);
   const keyName = String(body.key_name ?? "");
   const keyValue = String(body.key_value ?? "");
   const isPaper = body.is_paper !== false;
   if (!VALID_KEY_NAMES[provider]?.has(keyName)) {
-    return json({ error: "invalid key_name" }, 422);
+    return errorResponse("invalid_request", "invalid key_name", 422);
   }
   if (provider === "alpaca" && !isPaper) {
-    return json({ error: "live trading requires explicit per-account opt-in" }, 403);
+    return errorResponse("forbidden", "live trading requires explicit per-account opt-in", 403);
   }
   const blob = await encryptSecret(keyValue, env.WHEEL_TOKEN_KEK);
   const now = new Date().toISOString();
@@ -284,7 +277,7 @@ async function handleDeleteKey(
   provider: string,
 ): Promise<Response> {
   if (!VALID_PROVIDERS.has(provider)) {
-    return json({ error: "invalid provider" }, 422);
+    return errorResponse("invalid_request", "invalid provider", 422);
   }
   await env.DB.prepare("DELETE FROM api_keys WHERE user_id = ? AND provider = ?")
     .bind(userId, provider)
@@ -298,7 +291,7 @@ async function handleVerify(
   provider: string,
 ): Promise<Response> {
   if (!VALID_PROVIDERS.has(provider)) {
-    return json({ error: "invalid provider" }, 422);
+    return errorResponse("invalid_request", "invalid provider", 422);
   }
   const row = await env.DB.prepare(
     "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = ? AND key_name = 'api_key'",
@@ -311,7 +304,7 @@ async function handleVerify(
       dek_nonce: string;
     }>();
   if (!row) {
-    return json({ valid: false, error: "no keys stored" });
+    return json({ valid: false, error: "no keys stored", code: "not_found", request_id: currentRequestId() });
   }
   try {
     await decryptSecret(
@@ -325,7 +318,12 @@ async function handleVerify(
     );
     return json({ valid: true, error: null });
   } catch {
-    return json({ valid: false, error: "invalid credentials" });
+    return json({
+      valid: false,
+      error: "invalid credentials",
+      code: "invalid_credentials",
+      request_id: currentRequestId(),
+    });
   }
 }
 
@@ -369,7 +367,7 @@ async function handleScreen(
     const symbol = String(body.symbol ?? "").toUpperCase();
     const accountId = await resolveAccountId(env, userId, requestedAccount);
     if (!accountId) {
-      return json({ error: "account_id is required; fail closed" }, 409);
+      return errorResponse("fail_closed", "account_id is required; fail closed", 409);
     }
     const stub = await stubFor(env, userId, accountId);
     if (!stub) {
@@ -387,10 +385,7 @@ async function handleScreen(
       params.cost_basis = await stub.heldShareCostBasis(symbol);
       params.symbol = symbol;
     } catch (error) {
-      return json(
-        { error: error instanceof Error ? error.message : "cost basis missing" },
-        409,
-      );
+      return responseForCaughtError(error);
     }
   }
   const runId = crypto.randomUUID();
@@ -508,10 +503,7 @@ async function handleCreateProposal(
   try {
     rejectClientAuthoredFields(body);
   } catch (error) {
-    return json(
-      { error: error instanceof Error ? error.message : "client cannot author order intents" },
-      400,
-    );
+    return responseForCaughtError(error);
   }
   const requestedAccount =
     (body.account_id as string | undefined) ||
@@ -575,23 +567,11 @@ async function handleCreateProposal(
       client_order_id: result.clientOrderId,
       approval_id: result.approvalId,
       proposal_id: result.approvalId,
-      reasons: result.reasons,
+      reasons: publicReasons(result.reasons),
       limit_price: result.limitPrice ?? null,
     });
   } catch (error) {
-    if (error instanceof ProposalError) {
-      return json({ error: error.message }, error.status);
-    }
-    if (
-      error instanceof MissingRiskSource ||
-      (error instanceof Error &&
-        (error.message.includes("fail closed") ||
-          error.message.includes("held short option") ||
-          error.message.includes("proposal")))
-    ) {
-      return json({ error: error instanceof Error ? error.message : "fail closed" }, 409);
-    }
-    throw error;
+    return responseForCaughtError(error);
   }
 }
 
@@ -616,8 +596,8 @@ async function handleListOrders(
   try {
     const snap = (await stub.snapshot(userId)) as { orders: unknown[] };
     return json({ orders: snap.orders });
-  } catch {
-    return notFound();
+  } catch (error) {
+    return responseForCaughtError(error);
   }
 }
 
@@ -689,7 +669,7 @@ async function handleApprove(
       await stub.approve(approvalId, userId, now.toISOString());
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
-      if (!message.includes("approved")) {
+      if (message !== "approval is approved") {
         throw error;
       }
     }
@@ -705,41 +685,38 @@ async function handleApprove(
       nowIso: now.toISOString(),
     });
     if (submitted.status === "rejected") {
-      const reasons = submitted.reasons ?? [];
-      return json(
-        {
-          error:
-            reasons.join("; ") ||
-            "submit refused because another order on this underlying is still open",
+      const reasons = publicReasons(submitted.reasons) ?? [];
+      const message =
+        reasons.join("; ") ||
+        "submit refused because another order on this underlying is still open";
+      const requestId = currentRequestId();
+      return new Response(
+        JSON.stringify({
+          code: "fail_closed",
+          error: message,
+          request_id: requestId,
           status: "rejected",
           approval_id: approvalId,
           reasons,
+        }),
+        {
+          status: 409,
+          headers: {
+            "Content-Type": "application/json",
+            "X-Request-Id": requestId,
+          },
         },
-        409,
       );
     }
     return json({
       status: submitted.status,
       approval_id: approvalId,
       client_order_id: submitted.clientOrderId,
-      reasons: submitted.reasons,
+      reasons: publicReasons(submitted.reasons),
       limit_price: submitted.brokerOrder?.limitPrice ?? null,
     });
   } catch (error) {
-    if (error instanceof MissingRiskSource) {
-      return json({ error: error.message }, 409);
-    }
-    const message = error instanceof Error ? error.message : "not found";
-    if (
-      message.includes("kill switch") ||
-      message.includes("expired") ||
-      message.includes("fail closed") ||
-      message.includes("approved") ||
-      message.includes("limit")
-    ) {
-      return json({ error: message }, 409);
-    }
-    return notFound();
+    return responseForCaughtError(error);
   }
 }
 
@@ -803,7 +780,7 @@ async function handlePositions(
     .bind(userId)
     .first();
   if (!keys) {
-    return json({ error: "broker keys not configured" }, 400);
+    return errorResponse("fail_closed", "broker keys not configured", 400);
   }
   const accountId = await resolveAccountId(
     env,
@@ -828,7 +805,7 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
     .bind(userId)
     .first();
   if (!keys) {
-    return json({ error: "broker keys not configured" }, 400);
+    return errorResponse("fail_closed", "broker keys not configured", 400);
   }
   const accountId = await resolveAccountId(
     env,
@@ -859,7 +836,7 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
       snap.cash == null ||
       snap.equity == null
     ) {
-      return json({ available: false, error: "account unavailable" }, 409);
+      return errorResponse("fail_closed", "account unavailable", 409);
     }
     return json({
       available: true,
@@ -872,13 +849,7 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
       budget: snap.budget,
     });
   } catch (error) {
-    return json(
-      {
-        available: false,
-        error: error instanceof Error ? error.message : "account unavailable",
-      },
-      409,
-    );
+    return responseForCaughtError(error);
   }
 }
 
@@ -890,7 +861,7 @@ async function handleOauthStart(
 ): Promise<Response> {
   const clientId = env.ALPACA_OAUTH_CLIENT_ID;
   if (!clientId) {
-    return json({ error: "oauth client is not configured" }, 500);
+    return errorResponse("oauth_not_configured", "oauth client is not configured", 500);
   }
   let redirectUri: string;
   try {
@@ -899,8 +870,7 @@ async function handleOauthStart(
       url.searchParams.get("redirect_uri"),
     );
   } catch (error) {
-    const message = error instanceof OauthRedirectError ? error.message : "redirect_uri is not allowed";
-    return json({ error: message }, 400);
+    return responseForCaughtError(error);
   }
   const state = randomUrlSafe();
   const verifier = randomUrlSafe(48);
@@ -952,10 +922,10 @@ async function handleOauthCallback(
       expires_at: string;
     }>();
   if (!row || !code) {
-    return json({ error: "invalid oauth state" }, 400);
+    return errorResponse("invalid_request", "invalid oauth state", 400);
   }
   if (new Date(row.expires_at).getTime() < Date.now()) {
-    return json({ error: "oauth state expired" }, 400);
+    return errorResponse("invalid_request", "oauth state expired", 400);
   }
   try {
     configuredRedirectUri(env.ALPACA_OAUTH_REDIRECT_URI, row.redirect_uri);
@@ -964,8 +934,7 @@ async function handleOauthCallback(
       url.searchParams.get("redirect_uri"),
     );
   } catch (error) {
-    const message = error instanceof OauthRedirectError ? error.message : "redirect_uri is not allowed";
-    return json({ error: message }, 400);
+    return responseForCaughtError(error);
   }
   const clientId = env.ALPACA_OAUTH_CLIENT_ID ?? "";
   const clientSecret = env.ALPACA_OAUTH_CLIENT_SECRET ?? "";
