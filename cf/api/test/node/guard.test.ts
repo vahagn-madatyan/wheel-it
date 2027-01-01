@@ -18,6 +18,7 @@ describe("production wiring and broker bypass", () => {
     const source = readFileSync(join(ROOT, "wrangler.jsonc"), "utf8");
     expect(source).toContain('"PAPER_ONLY": "true"');
     expect(source).toContain('"WHEEL_DEV_AUTH": "0"');
+    expect(source).toContain('"WHEEL_ALPACA_OAUTH_ENABLED": "0"');
     expect(source).not.toContain("AlwaysOpenMarketCalendar");
     expect(source).toContain("paper-api.alpaca.markets");
     expect(source).not.toContain("https://api.alpaca.markets/v2");
@@ -49,6 +50,8 @@ describe("production wiring and broker bypass", () => {
     expect(durable).toContain("submitApproved");
     expect(durable).toContain("submitApprovedOrder");
     expect(durable).toContain("oauth_token");
+    expect(durable).toContain("api_key");
+    expect(durable).toContain("secret_key");
     expect(durable).not.toContain('apiKey: "unused"');
   });
 
@@ -99,6 +102,26 @@ describe("production wiring and broker bypass", () => {
         expect(writes, file).toEqual([]);
       }
     }
+  });
+
+  it("keeps production screening on free Massive, Alpaca indicative, and Finnhub sources", () => {
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    const massive = readFileSync(join(ROOT, "src/screener/massive.ts"), "utf8");
+    const options = readFileSync(join(ROOT, "src/screener/alpaca-options.ts"), "utf8");
+    expect(index).toContain("MASSIVE_API_KEY");
+    expect(index).toContain("FakeScreenMarket");
+    expect(index).toContain('env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local"');
+    expect(massive).toContain("https://api.massive.com");
+    expect(massive).toContain("/v3/reference/tickers/");
+    expect(massive).toContain("/v2/aggs/ticker/");
+    expect(massive).not.toContain("/v3/snapshot/options");
+    expect(options).toContain("feed=indicative");
+    expect(options).not.toContain("/v3/snapshot/options");
+    const callback = index.slice(
+      index.indexOf("async function handleOauthCallback"),
+      index.indexOf("async function handleMe"),
+    );
+    expect(callback).toContain("WHEEL_ALPACA_OAUTH_ENABLED");
   });
 
   it("does not hardcode account balances", () => {

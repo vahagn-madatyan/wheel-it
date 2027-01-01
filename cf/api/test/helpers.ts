@@ -63,5 +63,9 @@ export function validContext(overrides: Partial<RiskContext> = {}): RiskContext 
 }
 
 export function authHeaders(userId: string): HeadersInit {
-  return { "X-Wheel-Dev-User": userId, "Content-Type": "application/json" };
+  return {
+    "X-Wheel-Dev-User": userId,
+    "Content-Type": "application/json",
+    Origin: "https://example.com",
+  };
 }

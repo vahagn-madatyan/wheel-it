@@ -41,8 +41,11 @@ describe("Alpaca OAuth", () => {
 
     const callback = await SELF.fetch(
       `https://wheel.local${OAUTH_CALLBACK_PATH}?code=abc&state=${state}`,
+      { redirect: "manual" },
     );
-    expect(callback.status).toBe(200);
+    expect(callback.status).toBe(302);
+    expect(callback.headers.get("Location") ?? "").toContain("/settings?oauth=connected");
+    expect(callback.headers.get("Location") ?? "").not.toContain("oauth-access-token-value");
     const body = await callback.text();
     expect(body).not.toContain("oauth-access-token-value");
     vi.unstubAllGlobals();

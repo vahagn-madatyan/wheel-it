@@ -18,7 +18,9 @@
     "ALPACA_OAUTH_TOKEN_URL": "https://api.alpaca.markets/oauth/token",
     "ALPACA_OAUTH_REDIRECT_URI": "https://wheel-it-api.vmadatyan96.workers.dev/api/alpaca/oauth/callback",
     "WHEEL_ACCESS_AUD": "",
-    "WHEEL_ACCESS_TEAM_DOMAIN": ""
+    "WHEEL_ACCESS_TEAM_DOMAIN": "",
+    "WHEEL_PUBLIC_ORIGIN": "",
+    "WHEEL_ALPACA_OAUTH_ENABLED": "0"
   },
   "d1_databases": [
     {

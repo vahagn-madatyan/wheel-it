@@ -1,6 +1,7 @@
 # Copy to .dev.vars for local wrangler. Never commit real secrets.
 WHEEL_TOKEN_KEK=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 WHEEL_DEV_AUTH=1
+WHEEL_PUBLIC_ORIGIN=http://127.0.0.1:3000
 WHEEL_ACCESS_AUD=wheel-it-local
 WHEEL_ACCESS_TEAM_DOMAIN=local.cloudflareaccess.com
 ALPACA_OAUTH_CLIENT_ID=local-client-id
@@ -9,3 +10,12 @@ ALPACA_OAUTH_AUTHORIZE_URL=http://127.0.0.1:8788/oauth/authorize
 ALPACA_OAUTH_TOKEN_URL=http://127.0.0.1:8788/oauth/token
 ALPACA_OAUTH_REDIRECT_URI=http://127.0.0.1:8787/api/alpaca/oauth/callback
 ALPACA_TRADING_BASE_URL=http://127.0.0.1:8789
+# Dedicated paper calendar credentials. Placeholders only; never commit real values.
+ALPACA_CALENDAR_KEY_ID=YOUR_PAPER_CALENDAR_KEY_ID
+ALPACA_CALENDAR_SECRET=YOUR_PAPER_CALENDAR_SECRET
+# Massive (formerly Polygon) free-plan key for stock reference and aggregates. Placeholder only.
+MASSIVE_API_KEY=YOUR_MASSIVE_API_KEY
+# Finnhub key for earnings calendars. Placeholder only.
+FINNHUB_API_KEY=YOUR_FINNHUB_API_KEY
+# Alpaca Connect OAuth stays off until the compliance review. Screens remain at /connect/alpaca.
+WHEEL_ALPACA_OAUTH_ENABLED=0
