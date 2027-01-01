@@ -131,6 +131,11 @@ test("screenshots for every screen, viewport, and theme", async ({ page }) => {
             path: join(artifacts, "settings-finnhub-iphone.png"),
           });
         }
+        if (screen.name === "screener") {
+          await expect(page.getByTestId("free-data-unavailable")).toContainText(
+            "P/E — not available on free data",
+          );
+        }
         if (screen.name === "positions") {
           await expect(page.getByTestId("positions")).toContainText("AAPL");
         }

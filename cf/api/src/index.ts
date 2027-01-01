@@ -178,6 +178,15 @@ async function route(
       alpaca_oauth: env.WHEEL_ALPACA_OAUTH_ENABLED === "1",
       paper_only: true,
       dev_user_switch: env.ENVIRONMENT === "local" || env.ENVIRONMENT === "test",
+      free_plan_unavailable: [
+        "P/E",
+        "ROE",
+        "margins",
+        "dividend",
+        "beta",
+        "D/E",
+        "sales growth",
+      ],
     });
   }
 

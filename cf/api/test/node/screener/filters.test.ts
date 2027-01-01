@@ -133,6 +133,31 @@ describe('filterStocks', () => {
     expect(result.length).toBe(0);
   });
 
+  it('does not apply free-plan fundamental filters when those fields are null', () => {
+    const stock = makeStock({
+      source: 'massive-free',
+      pe: null,
+      roe: null,
+      netMargin: null,
+      debtToEquity: null,
+      revenueGrowth: null,
+      dividendYield: 0,
+      beta: null,
+    });
+    const result = filterStocks(
+      [stock],
+      makeFilters({
+        maxPE: 20,
+        minROE: 0,
+        minNetMargin: 0,
+        maxDebtEquity: 1.5,
+        minSalesGrowth: 0,
+        requireDividends: true,
+      }),
+    );
+    expect(result.length).toBe(1);
+  });
+
   it('fails closed when PE is 0', () => {
     const stock = makeStock({ pe: 0 });
     const result = filterStocks([stock], makeFilters({ maxPE: 20 }));

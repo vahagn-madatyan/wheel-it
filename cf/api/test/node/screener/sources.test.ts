@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { AlpacaOptionsSource } from "../../../src/screener/alpaca-options";
 import { FinnhubEarningsSource } from "../../../src/screener/finnhub";
 import { MassiveStockSource } from "../../../src/screener/massive";
-import { CompositeScreenMarket } from "../../../src/screener/market";
-import { runPutScreen } from "../../../src/screener/run";
+import { CompositeScreenMarket, FakeScreenMarket } from "../../../src/screener/market";
+import { runCallScreen, runPutScreen } from "../../../src/screener/run";
 import {
   MemoryMarketCache,
   MemoryRateLimiter,
@@ -243,5 +243,92 @@ describe("free-tier screener sources", () => {
         now: NOW,
       }),
     ).rejects.toThrow(/quote missing for F/);
+  });
+
+  it("lets default put and call screens pass free-plan names whose fundamentals are null", async () => {
+    const market = new FakeScreenMarket(() => NOW);
+    const stock = await market.getStock("F");
+    expect(stock?.pe).toBeNull();
+    expect(stock?.roe).toBeNull();
+    expect(stock?.netMargin).toBeNull();
+    expect(stock?.dividendYield).toBe(0);
+    expect(stock?.beta).toBeNull();
+    const puts = await runPutScreen({
+      symbols: ["F"],
+      preset: "moderate",
+      buyingPower: 10000,
+      market,
+      now: NOW,
+    });
+    expect(puts.results.map((row) => row.symbol)).toEqual(["F"]);
+    const calls = await runCallScreen({
+      symbol: "AAPL",
+      costBasis: 172.5,
+      market,
+      now: NOW,
+    });
+    expect(calls.calls.length).toBeGreaterThan(0);
+  });
+
+  it("still excludes free-plan names with earnings inside the safety window", async () => {
+    const inner = new FakeScreenMarket(() => NOW);
+    const market = new CompositeScreenMarket(
+      { getStock: (symbol) => inner.getStock(symbol) },
+      {
+        getExpirations: (symbol) => inner.getExpirations(symbol),
+        getChainQuotes: (symbol, expiry, right) => inner.getChainQuotes(symbol, expiry, right),
+      },
+      { getEarnings: async () => ({ date: "2026-06-20", daysAway: 5 }) },
+    );
+    const puts = await runPutScreen({
+      symbols: ["F"],
+      preset: "moderate",
+      buyingPower: 10000,
+      market,
+      now: NOW,
+    });
+    expect(puts.results).toEqual([]);
+    expect(puts.skipped).toEqual([{ symbol: "F", reason: "filtered by preset" }]);
+  });
+
+  it("fails the put screen closed when the option chain is missing", async () => {
+    const inner = new FakeScreenMarket(() => NOW);
+    const market = new CompositeScreenMarket(
+      { getStock: (symbol) => inner.getStock(symbol) },
+      {
+        getExpirations: async () => [],
+        getChainQuotes: async () => [],
+      },
+      { getEarnings: (symbol) => inner.getEarnings(symbol) },
+    );
+    await expect(
+      runPutScreen({
+        symbols: ["F"],
+        preset: "moderate",
+        buyingPower: 10000,
+        market,
+        now: NOW,
+      }),
+    ).rejects.toThrow(/option chain missing for F/);
+  });
+
+  it("fails the call screen closed when call quotes are missing", async () => {
+    const inner = new FakeScreenMarket(() => NOW);
+    const market = new CompositeScreenMarket(
+      { getStock: (symbol) => inner.getStock(symbol) },
+      {
+        getExpirations: (symbol) => inner.getExpirations(symbol),
+        getChainQuotes: async () => [],
+      },
+      { getEarnings: (symbol) => inner.getEarnings(symbol) },
+    );
+    await expect(
+      runCallScreen({
+        symbol: "AAPL",
+        costBasis: 172.5,
+        market,
+        now: NOW,
+      }),
+    ).rejects.toThrow(/call quotes missing for AAPL/);
   });
 });

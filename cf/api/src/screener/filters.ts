@@ -6,6 +6,25 @@ import {
   type EarningsEntry,
 } from './scoring';
 
+/** Fields the Massive free plan does not supply. Beta is scoring-only. */
+export const FREE_PLAN_UNAVAILABLE_FILTERS = [
+  "P/E",
+  "ROE",
+  "margins",
+  "dividend",
+  "beta",
+  "D/E",
+  "sales growth",
+] as const;
+
+export function isFreePlanSource(source: string | undefined): boolean {
+  return source === "massive-free" || source === "local-fake";
+}
+
+function skipUnavailable(stock: StockResult, missing: boolean): boolean {
+  return isFreePlanSource(stock.source) && missing;
+}
+
 /**
  * Early metric-based filters that can run using only quote + metrics data.
  * Used in scan.ts to discard stocks before expensive Profile/Recommendation calls.
@@ -32,35 +51,53 @@ export function passesMetricFilters(
   // Volume filter (avgVolume is in millions) — missing volume fails closed
   if (!(stock.avgVolume > 0) || stock.avgVolume < filters.minVolume) return false;
 
-  // P/E filter — missing P/E fails closed
-  if (stock.pe == null || stock.pe <= 0 || stock.pe > filters.maxPE) return false;
+  // P/E filter — missing P/E fails closed unless free-plan data omitted it
+  if (stock.pe == null || stock.pe <= 0) {
+    if (!skipUnavailable(stock, true)) return false;
+  } else if (stock.pe > filters.maxPE) {
+    return false;
+  }
 
   // D/E filter
   if (filters.maxDebtEquity !== undefined) {
-    if (stock.debtToEquity == null || stock.debtToEquity > filters.maxDebtEquity) {
+    if (stock.debtToEquity == null) {
+      if (!skipUnavailable(stock, true)) return false;
+    } else if (stock.debtToEquity > filters.maxDebtEquity) {
       return false;
     }
   }
 
   // Net Margin filter
   if (filters.minNetMargin !== undefined) {
-    if (stock.netMargin == null || stock.netMargin < filters.minNetMargin) return false;
+    if (stock.netMargin == null) {
+      if (!skipUnavailable(stock, true)) return false;
+    } else if (stock.netMargin < filters.minNetMargin) {
+      return false;
+    }
   }
 
   // Sales Growth filter
   if (filters.minSalesGrowth !== undefined) {
-    if (stock.revenueGrowth == null || stock.revenueGrowth < filters.minSalesGrowth) {
+    if (stock.revenueGrowth == null) {
+      if (!skipUnavailable(stock, true)) return false;
+    } else if (stock.revenueGrowth < filters.minSalesGrowth) {
       return false;
     }
   }
 
   // ROE filter
   if (filters.minROE !== undefined) {
-    if (stock.roe == null || stock.roe < filters.minROE) return false;
+    if (stock.roe == null) {
+      if (!skipUnavailable(stock, true)) return false;
+    } else if (stock.roe < filters.minROE) {
+      return false;
+    }
   }
 
-  // Dividend filter
-  if (filters.requireDividends && stock.dividendYield <= 0) return false;
+  // Dividend filter — free-plan yield is unavailable, stored as 0
+  if (filters.requireDividends && stock.dividendYield <= 0) {
+    if (!skipUnavailable(stock, true)) return false;
+  }
 
   // 200 SMA filter — missing SMA fails closed
   if (filters.aboveSMA200) {
@@ -101,31 +138,47 @@ export function filterStocks(
     // Volume filter (avgVolume is in millions) — missing volume fails closed
     if (!(stock.avgVolume > 0) || stock.avgVolume < filters.minVolume) continue;
 
-    // P/E filter — missing P/E fails closed
-    if (stock.pe == null || stock.pe <= 0 || stock.pe > filters.maxPE) continue;
+    // P/E filter — missing P/E fails closed unless free-plan data omitted it
+    if (stock.pe == null || stock.pe <= 0) {
+      if (!skipUnavailable(stock, true)) continue;
+    } else if (stock.pe > filters.maxPE) {
+      continue;
+    }
 
     // D/E filter — undefined means "don't filter" (replaces vanilla !isNaN)
     if (filters.maxDebtEquity !== undefined) {
-      if (stock.debtToEquity == null || stock.debtToEquity > filters.maxDebtEquity) {
+      if (stock.debtToEquity == null) {
+        if (!skipUnavailable(stock, true)) continue;
+      } else if (stock.debtToEquity > filters.maxDebtEquity) {
         continue;
       }
     }
 
     // Net Margin filter
     if (filters.minNetMargin !== undefined) {
-      if (stock.netMargin == null || stock.netMargin < filters.minNetMargin) continue;
+      if (stock.netMargin == null) {
+        if (!skipUnavailable(stock, true)) continue;
+      } else if (stock.netMargin < filters.minNetMargin) {
+        continue;
+      }
     }
 
     // Sales Growth filter (revenueGrowth is quarterly YoY %)
     if (filters.minSalesGrowth !== undefined) {
-      if (stock.revenueGrowth == null || stock.revenueGrowth < filters.minSalesGrowth) {
+      if (stock.revenueGrowth == null) {
+        if (!skipUnavailable(stock, true)) continue;
+      } else if (stock.revenueGrowth < filters.minSalesGrowth) {
         continue;
       }
     }
 
     // ROE filter
     if (filters.minROE !== undefined) {
-      if (stock.roe == null || stock.roe < filters.minROE) continue;
+      if (stock.roe == null) {
+        if (!skipUnavailable(stock, true)) continue;
+      } else if (stock.roe < filters.minROE) {
+        continue;
+      }
     }
 
     // Sector exclusion filter
@@ -142,8 +195,10 @@ export function filterStocks(
     // Buying power filter
     if ((enrichedStock.buyingPower ?? 0) > filters.maxBP) continue;
 
-    // Dividend filter
-    if (filters.requireDividends && enrichedStock.dividendYield <= 0) continue;
+    // Dividend filter — free-plan yield is unavailable, stored as 0
+    if (filters.requireDividends && enrichedStock.dividendYield <= 0) {
+      if (!skipUnavailable(enrichedStock, true)) continue;
+    }
 
     // 200 SMA filter — missing SMA fails closed
     if (filters.aboveSMA200) {

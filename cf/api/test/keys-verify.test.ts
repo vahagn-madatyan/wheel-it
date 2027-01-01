@@ -107,9 +107,22 @@ describe("Alpaca paper key verify", () => {
     const features = await SELF.fetch("https://example.com/api/features", {
       headers: authHeaders("verify-ok"),
     });
-    const body = (await features.json()) as { alpaca_oauth: boolean; paper_only: boolean };
+    const body = (await features.json()) as {
+      alpaca_oauth: boolean;
+      paper_only: boolean;
+      free_plan_unavailable: string[];
+    };
     expect(body.paper_only).toBe(true);
     expect(typeof body.alpaca_oauth).toBe("boolean");
+    expect(body.free_plan_unavailable).toEqual([
+      "P/E",
+      "ROE",
+      "margins",
+      "dividend",
+      "beta",
+      "D/E",
+      "sales growth",
+    ]);
     expect(JSON.stringify(body)).not.toMatch(/@/);
   });
 });

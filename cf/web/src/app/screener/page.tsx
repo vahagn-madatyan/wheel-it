@@ -106,6 +106,21 @@ export default function ScreenerPage() {
       <p className="text-sm text-muted-foreground">
         Missing or rate-limited market data stops the screen. Retry after a minute if a free-tier limit is hit.
       </p>
+      <Card data-testid="free-data-unavailable" className="space-y-2">
+        <div className="text-sm font-medium">Free-plan filters</div>
+        <ul className="space-y-1 text-sm text-muted-foreground">
+          <li>P/E — not available on free data</li>
+          <li>ROE — not available on free data</li>
+          <li>margins — not available on free data</li>
+          <li>dividend — not available on free data</li>
+          <li>beta — not available on free data</li>
+          <li>D/E — not available on free data</li>
+          <li>sales growth — not available on free data</li>
+        </ul>
+        <p className="text-sm text-muted-foreground">
+          Those filters are not applied. Missing earnings, quotes, or option chains still stop the screen. Names with earnings inside the safety window stay excluded.
+        </p>
+      </Card>
       <div className="flex gap-2">
         <Button variant={mode === "puts" ? "primary" : "secondary"} onClick={() => setMode("puts")}>Puts</Button>
         <Button variant={mode === "calls" ? "primary" : "secondary"} onClick={() => setMode("calls")}>Covered calls</Button>
