@@ -29,6 +29,10 @@ export default function SettingsPage() {
 
   /* Finnhub form inputs */
   const [finnhubApiKey, setFinnhubApiKey] = useState('');
+  const [budget, setBudget] = useState('10000');
+  const [budgetConfigured, setBudgetConfigured] = useState(false);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
+  const [budgetSaved, setBudgetSaved] = useState(false);
 
   /* ── Fetch status ── */
 
@@ -49,6 +53,45 @@ export default function SettingsPage() {
   useEffect(() => {
     fetchStatus();
   }, [fetchStatus]);
+
+  useEffect(() => {
+    apiFetch('/api/account/budget')
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.confirmed) {
+          setBudget(String(data.budget));
+          setBudgetConfigured(true);
+        } else {
+          setBudget(String(data.suggested_budget ?? 10000));
+          setBudgetConfigured(false);
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  async function handleBudgetConfirm(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setBudgetError(null);
+    setBudgetSaved(false);
+    const value = parseFloat(budget);
+    if (!value || value <= 0) {
+      setBudgetError('Budget must be greater than 0');
+      return;
+    }
+    const res = await apiFetch('/api/account/budget', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ budget: value, confirmed: true }),
+    });
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      setBudgetError(body?.detail ?? `Budget confirmation failed (${res.status})`);
+      return;
+    }
+    setBudgetConfigured(true);
+    setBudgetSaved(true);
+  }
 
   /* ── Helpers ── */
 
@@ -214,6 +257,40 @@ export default function SettingsPage() {
         </div>
       )}
 
+      <form onSubmit={handleBudgetConfirm} className="mt-6 p-4 border border-gray-200 rounded-md space-y-3">
+        <h2 className="text-lg font-semibold text-gray-900">Account budget</h2>
+        <p className="text-sm text-gray-600">
+          Confirm the trading budget before screening or placing orders. The default is $10,000.
+        </p>
+        <label htmlFor="account-budget" className="block text-sm font-medium text-gray-700">
+          Budget (USD)
+        </label>
+        <input
+          id="account-budget"
+          type="number"
+          min="1"
+          step="1"
+          value={budget}
+          onChange={(e) => setBudget(e.target.value)}
+          className="w-full px-3 py-2 border border-gray-300 rounded-md text-gray-900"
+        />
+        <button
+          type="submit"
+          className="px-4 py-2 bg-blue-600 text-white rounded-md"
+        >
+          Confirm budget
+        </button>
+        {budgetConfigured && (
+          <p className="text-sm text-green-700">Budget confirmed.</p>
+        )}
+        {budgetSaved && !budgetError && (
+          <p className="text-sm text-green-700">Budget saved.</p>
+        )}
+        {budgetError && (
+          <p className="text-sm text-red-700" role="alert">{budgetError}</p>
+        )}
+      </form>
+
       <div className="mt-6 space-y-6">
         <ProviderCard
           name="Alpaca"
@@ -254,6 +331,11 @@ export default function SettingsPage() {
               <span className="text-sm text-gray-700">
                 {isPaper ? 'Paper trading' : 'Live trading'}
               </span>
+              {!isPaper && (
+                <span className="text-sm text-red-600">
+                  Live trading requires explicit opt-in and is refused in this beta.
+                </span>
+              )}
             </div>
           }
         />

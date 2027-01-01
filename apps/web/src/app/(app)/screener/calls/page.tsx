@@ -77,6 +77,7 @@ interface CallResult {
   spread: number;
   annualized_return: number;
   cost_basis: number;
+  proposal_id: string | null;
 }
 
 interface RunStatusResponse {
@@ -98,7 +99,6 @@ export default function CallScreenerPage() {
   /* Form inputs */
   const [preset, setPreset] = useState('moderate');
   const [symbol, setSymbol] = useState('');
-  const [costBasis, setCostBasis] = useState('');
 
   /* Screening state */
   const [loading, setLoading] = useState(false);
@@ -192,12 +192,6 @@ export default function CallScreenerPage() {
       return;
     }
 
-    const cb = parseFloat(costBasis);
-    if (!cb || cb <= 0) {
-      setError('Cost basis must be greater than 0');
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -206,7 +200,6 @@ export default function CallScreenerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol: trimmedSymbol,
-          cost_basis: cb,
           preset,
         }),
       });
@@ -334,31 +327,6 @@ export default function CallScreenerPage() {
           </p>
         </div>
 
-        {/* Cost Basis */}
-        <div>
-          <label
-            htmlFor="cost-basis"
-            className="block text-sm font-medium text-gray-700 mb-1"
-          >
-            Cost Basis
-          </label>
-          <input
-            id="cost-basis"
-            type="number"
-            step="0.01"
-            min="0.01"
-            value={costBasis}
-            onChange={(e) => setCostBasis(e.target.value)}
-            placeholder="175.00"
-            required
-            disabled={loading}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-900"
-          />
-          <p className="mt-1 text-xs text-gray-500">
-            Average entry price per share
-          </p>
-        </div>
-
         {/* Submit */}
         <button
           type="submit"
@@ -399,6 +367,33 @@ export default function CallScreenerPage() {
             columns={CALL_COLUMNS}
             data={results as unknown as Record<string, unknown>[]}
           />
+          <div className="px-6 py-4 border-t border-gray-200 space-y-2">
+            {results.map((row) => (
+              <button
+                key={row.symbol}
+                data-testid={`sell-call-${row.underlying}`}
+                className="mr-2 px-3 py-1.5 bg-blue-600 text-white text-sm rounded-md"
+                onClick={async () => {
+                  setError(null);
+                  const res = await apiFetch('/api/orders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      proposal_id: row.proposal_id,
+                    }),
+                  });
+                  const body = await res.json().catch(() => null);
+                  if (!res.ok) {
+                    setError(body?.detail ?? `Order request failed (${res.status})`);
+                    return;
+                  }
+                  alert(`Queued for approval: ${body.status}`);
+                }}
+              >
+                Sell call {row.underlying}
+              </button>
+            ))}
+          </div>
         </div>
       )}
     </div>

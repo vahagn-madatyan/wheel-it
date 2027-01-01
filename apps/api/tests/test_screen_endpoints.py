@@ -5,14 +5,14 @@ Shared fixtures (SAMPLE_PUT, SAMPLE_CALL, mock_auth, etc.) live in conftest.py.
 """
 
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
 
 from apps.api.main import app
 from apps.api.schemas import PutResultSchema
-from apps.api.tests.conftest import SAMPLE_CALL, SAMPLE_PUT
+from apps.api.tests.conftest import SAMPLE_CALL, SAMPLE_PUT, long_shares, make_screen_clients
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def mock_key_retrieval():
 def test_put_screen_submit_returns_202(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/puts",
         json={"symbols": ["AAPL"], "buying_power": 50000.0},
@@ -67,7 +67,7 @@ def test_put_screen_submit_returns_202(
 def test_put_screen_poll_returns_completed(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/puts",
         json={"symbols": ["AAPL"], "buying_power": 50000.0},
@@ -97,10 +97,10 @@ def test_put_screen_poll_returns_completed(
 def test_call_screen_submit_returns_202(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     assert resp.status_code == 202
@@ -114,10 +114,10 @@ def test_call_screen_submit_returns_202(
 def test_call_screen_poll_returns_completed(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     run_id = resp.json()["run_id"]
@@ -160,7 +160,7 @@ def test_status_progression(
         return MOCK_PUT_RESULTS
 
     mock_screen.side_effect = slow_screen
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
 
     resp = client.post(
         "/api/screen/puts",
@@ -186,7 +186,7 @@ def test_status_progression(
 def test_failed_screen_captures_error(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/puts",
         json={"symbols": ["AAPL"], "buying_power": 50000.0},
@@ -211,7 +211,7 @@ def test_failed_screen_captures_error(
 def test_invalid_preset_returns_400(
     mock_clients, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/puts",
         json={"symbols": ["AAPL"], "buying_power": 50000.0, "preset": "yolo"},
@@ -239,7 +239,7 @@ def test_poll_pending_run(
         return MOCK_PUT_RESULTS
 
     mock_screen.side_effect = blocked_screen
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
 
     resp = client.post(
         "/api/screen/puts",
@@ -264,10 +264,10 @@ def test_poll_completed_call_run(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
     """Poll a completed call screen returns results with cost_basis field."""
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/calls",
-        json={"symbol": "AAPL", "cost_basis": 195.0},
+        json={"symbol": "AAPL"},
         headers=auth_headers,
     )
     run_id = resp.json()["run_id"]
@@ -296,7 +296,7 @@ def test_put_results_match_schema(
     mock_clients, mock_screen, client, mock_auth, mock_db, mock_key_retrieval, auth_headers,
 ):
     """Completed put results contain every field from PutResultSchema."""
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     resp = client.post(
         "/api/screen/puts",
         json={"symbols": ["AAPL"], "buying_power": 50000.0},

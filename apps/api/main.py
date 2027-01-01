@@ -13,9 +13,10 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from apps.api.services.proposals import ProposalStore
 from apps.api.services.task_store import TaskStore, periodic_cleanup
 from apps.api.services.rate_limiter import RateLimiter
-from apps.api.routers import keys, screen, positions
+from apps.api.routers import keys, screen, positions, trading
 from core.secrets import install_redacting_filter
 
 logger = logging.getLogger(__name__)
@@ -27,6 +28,7 @@ async def lifespan(app: FastAPI):
     """Manage app lifecycle: start TTL cleanup task, init Redis, cancel on shutdown."""
     store = TaskStore()
     app.state.task_store = store
+    app.state.proposal_store = ProposalStore()
 
     # Redis for rate limiting (optional — degrades to no-op when unset)
     redis_url = os.environ.get("REDIS_URL")
@@ -81,6 +83,7 @@ app.add_middleware(
 app.include_router(screen.router)
 app.include_router(positions.router)
 app.include_router(keys.router)
+app.include_router(trading.router)
 
 
 @app.get("/api/health")

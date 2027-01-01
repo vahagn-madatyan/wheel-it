@@ -104,6 +104,26 @@ def mock_alpaca_triple():
     return MagicMock(), MagicMock(), MagicMock()
 
 
+def make_screen_clients(*, buying_power: str = "100000", positions=None):
+    """Trade client with a real buying-power figure and optional positions."""
+    trade = MagicMock()
+    account = MagicMock()
+    account.id = "acct-a"
+    account.buying_power = buying_power
+    trade.get_account.return_value = account
+    trade.get_all_positions.return_value = list(positions or [])
+    return trade, MagicMock(), MagicMock()
+
+
+def long_shares(symbol: str = "AAPL", qty: str = "100", avg: str = "195.0"):
+    pos = MagicMock()
+    pos.symbol = symbol
+    pos.qty = qty
+    pos.avg_entry_price = avg
+    pos.asset_class = "us_equity"
+    return pos
+
+
 # ---------------------------------------------------------------------------
 # S02: Auth + DB mock fixtures for key management tests
 # ---------------------------------------------------------------------------
@@ -135,6 +155,8 @@ def mock_db():
     mock_conn = AsyncMock()
     # Default: fetch returns empty list, execute returns status string
     mock_conn.fetch.return_value = []
+    mock_conn.fetchrow.return_value = {"budget": 10000}
+    mock_conn.fetchval.return_value = None
     mock_conn.execute.return_value = "INSERT 0 1"
 
     async def _override_get_db():

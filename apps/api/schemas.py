@@ -25,8 +25,9 @@ class PutScreenRequest(BaseModel):
 class CallScreenRequest(BaseModel):
     """Request body for submitting a call screening run."""
 
+    model_config = {"extra": "forbid"}
+
     symbol: str = Field(..., description="Underlying ticker for covered calls")
-    cost_basis: float = Field(..., gt=0, description="Average entry price of shares")
     preset: str = Field("moderate", description="Screener preset: conservative, moderate, aggressive")
 
 
@@ -48,6 +49,7 @@ class PutResultSchema(BaseModel):
     oi: int
     spread: float
     annualized_return: float
+    proposal_id: Optional[str] = None
 
 
 class CallResultSchema(BaseModel):
@@ -63,6 +65,7 @@ class CallResultSchema(BaseModel):
     spread: float
     annualized_return: float
     cost_basis: float
+    proposal_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

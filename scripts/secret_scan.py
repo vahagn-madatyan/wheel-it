@@ -54,6 +54,12 @@ ALLOWLIST_SUBSTRINGS = [
     "alpaca-secret-key-VALUE-999",
     "sk-test-alpaca-api-key-12345",
     "AKTEST123",
+    "verify-fake-key-user-a",
+    "verify-fake-secret-user-a",
+    "verify-fake-key-user-b",
+    "verify-fake-secret-user-b",
+    "local-supabase-jwt-secret",
+    "local-anon-key",
 ]
 
 

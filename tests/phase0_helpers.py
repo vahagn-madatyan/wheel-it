@@ -34,6 +34,7 @@ def valid_put_intent(**overrides) -> OrderIntent:
         earnings_date=date(2026, 8, 1),
         paper=True,
         live_opt_in=False,
+        limit_price=1.25,
     )
     data.update(overrides)
     if "notional" not in overrides:

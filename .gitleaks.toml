@@ -20,4 +20,7 @@ regexes = [
   '''explicit-key''',
   '''explicit-secret''',
   '''test-secret''',
+  '''verify-fake-(key|secret)-user-[ab]''',
+  '''local-supabase-jwt-secret''',
+  '''local-anon-key''',
 ]

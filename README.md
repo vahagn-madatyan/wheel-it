@@ -203,6 +203,20 @@ Find your install path with `which wheelit`.
    python -m pytest tests/ -q
    ```
 
+## Preflight and local verification
+
+```bash
+make preflight
+```
+
+`make preflight` runs the same checks as CI, in the same order: drift check, ruff, mypy, unit tests, package build, secret scan, and gitleaks. It prints a per-step summary and the total runtime. Fast mode is explicit: `make preflight FAST=1`.
+
+```bash
+bash .cursor/skills/verify-wheel-it/scripts/run.sh
+```
+
+That command boots the local hosted-style stack and drives two users through paper connect, screening, approval-gated wheel orders, assignment, covered calls, and the kill switch. See `.cursor/skills/verify-wheel-it/SKILL.md`.
+
 ### Tuning
 
 - `config/params.py` — strategy constants (buying power limits, delta range, scoring thresholds)

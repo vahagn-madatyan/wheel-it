@@ -7,6 +7,7 @@ from datetime import date, datetime, timezone
 from typing import Optional
 
 from config.risk import DEFAULT_RISK_CONFIG, RiskConfig
+from core.market_calendar import ny_trade_date
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class OrderIntent:
     earnings_date: Optional[date] = None
     paper: bool = True
     live_opt_in: bool = False
+    limit_price: Optional[float] = None
 
 
 @dataclass
@@ -148,7 +150,7 @@ class RiskEngine:
         if intent.earnings_date is None:
             decision.reject("earnings date is missing; fail closed")
             return
-        today = context.now.date()
+        today = ny_trade_date(context.now)
         days = (intent.earnings_date - today).days
         if 0 <= days <= self.config.earnings_exclusion_days:
             decision.reject(
