@@ -108,14 +108,14 @@ export class FakeBrokerAdapter implements BrokerAdapter {
     return [...this.orders.values()].find((order) => order.brokerOrderId === brokerOrderId) ?? null;
   }
 
-  fillOpenOrders(): void {
+  fillOpenOrders(filledAt: Date | null | undefined = undefined): void {
     for (const order of this.orders.values()) {
       if (["filled", "canceled", "cancelled", "expired", "rejected"].includes(order.status)) {
         continue;
       }
       order.status = "filled";
       order.filledQty = order.qty;
-      order.filledAt = new Date();
+      order.filledAt = filledAt === undefined ? new Date() : filledAt;
       const existing = this.positions.find((pos) => pos.symbol === order.symbol);
       const signed = order.side === "sell" ? -Math.abs(order.qty) : Math.abs(order.qty);
       if (existing) {

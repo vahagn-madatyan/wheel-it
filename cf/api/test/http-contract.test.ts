@@ -25,6 +25,43 @@ async function queue(
   });
 }
 
+async function queueAt(
+  userId: string,
+  underlying: string,
+  now: string,
+  hdrs: Record<string, string> = {},
+) {
+  return SELF.fetch("https://example.com/api/proposals", {
+    method: "POST",
+    headers: { ...authHeaders(userId), "X-Wheel-Test-Now": now, ...hdrs },
+    body: JSON.stringify({ underlying, choice: "sell_put" }),
+  });
+}
+
+async function openFilledPut(
+  userId: string,
+  underlying: string,
+  now: string,
+  fillHeaders: Record<string, string> = {},
+) {
+  const queued = await queueAt(userId, underlying, now, fillHeaders);
+  const pending = (await queued.json()) as { approval_id: string };
+  await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+    method: "POST",
+    headers: { ...authHeaders(userId), "X-Wheel-Test-Now": now },
+  });
+}
+
+async function listFilled(userId: string, now: string) {
+  const orders = await SELF.fetch("https://example.com/api/orders", {
+    headers: { ...authHeaders(userId), "X-Wheel-Test-Now": now },
+  });
+  const listed = (await orders.json()) as {
+    orders: Array<{ status: string; filledAt?: string }>;
+  };
+  return listed.orders.filter((row) => row.status === "filled");
+}
+
 describe("HTTP contract: server-generated proposals", () => {
   it("rejects client-supplied side, intent_type, limit price, and risk fields", async () => {
     const response = await queue("risk-client", {
@@ -536,22 +573,58 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
   });
 
   it("uses the broker filled_at when reconciling a fill", async () => {
-    const queued = await queue("broker-filled-at");
-    const pending = (await queued.json()) as { approval_id: string };
-    await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
-      method: "POST",
-      headers: headers("broker-filled-at"),
-    });
-    await queue("broker-filled-at", {}, { "X-Wheel-Test-Fill-Orders": "1" });
-    const orders = await SELF.fetch("https://example.com/api/orders", {
-      headers: headers("broker-filled-at"),
-    });
-    const listed = (await orders.json()) as {
-      orders: Array<{ status: string; filledAt?: string }>;
+    const userId = "broker-filled-at";
+    const created = "2026-06-12T14:00:00Z";
+    const brokerFilledAt = "2026-06-15T03:50:00Z";
+    const reconcileAt = "2026-06-15T14:00:00Z";
+    const fillHeaders = {
+      "X-Wheel-Test-Now": created,
+      "X-Wheel-Test-Fill-Orders": "1",
+      "X-Wheel-Test-Filled-At": brokerFilledAt,
     };
-    const filled = listed.orders.find((row) => row.status === "filled");
-    expect(filled?.filledAt).toBeTruthy();
-    expect(filled?.filledAt?.startsWith("2026-06-15")).toBe(false);
+    await openFilledPut(userId, "AAPL", created);
+    await openFilledPut(userId, "MSFT", created);
+    await queueAt(userId, "GOOG", created, fillHeaders);
+
+    const listed = await listFilled(userId, reconcileAt);
+    expect(listed).toHaveLength(2);
+    for (const row of listed) {
+      expect(row.filledAt).toBe("2026-06-15T03:50:00.000Z");
+    }
+
+    const jun14 = await queueAt(userId, "GOOG", "2026-06-14T14:00:00Z");
+    const jun14Body = (await jun14.json()) as { status: string; reasons?: string[] };
+    expect(jun14Body.status).toBe("rejected");
+    expect((jun14Body.reasons ?? []).join(" ")).toMatch(/daily notional/);
+
+    const jun15 = await queueAt(userId, "GOOG", reconcileAt);
+    expect(((await jun15.json()) as { status: string }).status).toBe("pending_approval");
+  });
+
+  it("uses the reconcile clock when the broker omits filled_at", async () => {
+    const userId = "broker-filled-at-missing";
+    const created = "2026-06-12T14:00:00Z";
+    const reconcileAt = "2026-06-15T14:00:00Z";
+    await openFilledPut(userId, "AAPL", created);
+    await openFilledPut(userId, "MSFT", created);
+    await queueAt(userId, "GOOG", reconcileAt, {
+      "X-Wheel-Test-Fill-Orders": "1",
+      "X-Wheel-Test-Omit-Filled-At": "1",
+    });
+
+    const listed = await listFilled(userId, reconcileAt);
+    expect(listed).toHaveLength(2);
+    for (const row of listed) {
+      expect(row.filledAt).toBe("2026-06-15T14:00:00.000Z");
+    }
+
+    const jun15 = await queueAt(userId, "GOOG", reconcileAt);
+    const jun15Body = (await jun15.json()) as { status: string; reasons?: string[] };
+    expect(jun15Body.status).toBe("rejected");
+    expect((jun15Body.reasons ?? []).join(" ")).toMatch(/daily notional/);
+
+    const jun16 = await queueAt(userId, "GOOG", "2026-06-16T14:00:00Z");
+    expect(((await jun16.json()) as { status: string }).status).toBe("pending_approval");
   });
 
   it("allows a new proposal after the filled position closes", async () => {

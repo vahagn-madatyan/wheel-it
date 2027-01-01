@@ -283,6 +283,7 @@ export class TradingAccount extends DurableObject<Env> {
     failOpenOrders?: boolean;
     failStatusLookup?: boolean;
     fillOrders?: boolean;
+    fillFilledAt?: string | null;
     closeSymbol?: string;
     openOrdersDelayMs?: number;
     accountBuyingPower?: number;
@@ -301,7 +302,13 @@ export class TradingAccount extends DurableObject<Env> {
       adapter.failStatusLookup = Boolean(flags.failStatusLookup);
       adapter.openOrdersDelayMs = Number(flags.openOrdersDelayMs ?? 0);
       if (flags.fillOrders) {
-        adapter.fillOpenOrders();
+        adapter.fillOpenOrders(
+          flags.fillFilledAt === undefined
+            ? undefined
+            : flags.fillFilledAt
+              ? new Date(flags.fillFilledAt)
+              : null,
+        );
       }
       if (flags.closeSymbol) {
         adapter.closeHeldOption(flags.closeSymbol);

@@ -543,6 +543,11 @@ async function handleCreateProposal(
       failOpenOrders: request.headers.get("X-Wheel-Test-Fail-Open-Orders") === "1",
       failStatusLookup: request.headers.get("X-Wheel-Test-Fail-Status") === "1",
       fillOrders: request.headers.get("X-Wheel-Test-Fill-Orders") === "1",
+      ...(request.headers.get("X-Wheel-Test-Omit-Filled-At") === "1"
+        ? { fillFilledAt: null }
+        : request.headers.get("X-Wheel-Test-Filled-At")
+          ? { fillFilledAt: request.headers.get("X-Wheel-Test-Filled-At") }
+          : {}),
       ...(request.headers.get("X-Wheel-Test-Close-Symbol")
         ? { closeSymbol: request.headers.get("X-Wheel-Test-Close-Symbol")! }
         : {}),
