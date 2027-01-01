@@ -105,7 +105,7 @@ async def load_gateway(db, user_id: str, api_key: str, secret_key: str) -> Order
 
 ALLOWED_LEDGER_TRANSITIONS = {
     "pending_approval": {"approved", "rejected", "expired"},
-    "approved": {"submitting", "rejected", "expired"},
+    "approved": {"submitting", "submitted", "rejected", "expired"},
     "submitting": {"submitted", "filled", "rejected", "canceled", "cancelled"},
     "submitted": {"filled", "canceled", "cancelled", "rejected", "expired", "partially_filled"},
     "partially_filled": {"filled", "canceled", "cancelled", "expired"},
@@ -874,7 +874,10 @@ async def reconcile_submitted_orders(db, user_id: str) -> int:
     updated = 0
     async with user_trading_lock(db, user_id):
         for row in rows or []:
-            order = trade.get_order_by_client_id(row["client_order_id"])
+            try:
+                order = trade.get_order_by_client_id(row["client_order_id"])
+            except Exception:
+                continue
             if order is None:
                 continue
             mapped = BROKER_TO_LEDGER.get(

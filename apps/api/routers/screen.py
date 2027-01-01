@@ -50,6 +50,21 @@ async def _capped_buying_power(trade_client, db, user_id: str, requested: float)
     account_id = str(getattr(account, "id", "") or "")
     if not account_id:
         raise MissingRiskInput("account id is missing; fail closed")
+    from apps.api.services.profiles import ensure_profile
+    from config.risk import DEFAULT_RISK_CONFIG
+    import uuid
+
+    await ensure_profile(db, user_id)
+    await db.execute(
+        """
+        INSERT INTO account_settings (user_id, account_id, paper, live_trading_opt_in, budget)
+        VALUES ($1, $2, true, false, $3)
+        ON CONFLICT (user_id, account_id) DO NOTHING
+        """,
+        uuid.UUID(user_id),
+        account_id,
+        DEFAULT_RISK_CONFIG.default_budget,
+    )
     real_budget = min(real_budget, await account_budget(db, user_id, account_id))
     return min(float(requested), real_budget)
 

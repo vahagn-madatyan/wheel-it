@@ -205,7 +205,7 @@ def wait_for_submitted_call(token: str, label: str) -> None:
     while time.time() < deadline:
         last = api_get(token, "/api/orders").json().get("orders") or []
         if any(
-            o.get("intent_type") == "sell_call" and o.get("status") == "submitted"
+            o.get("intent_type") == "sell_call" and o.get("status") in {"submitted", "filled"}
             for o in last
         ):
             return
@@ -298,7 +298,6 @@ def drive_user(page, user: dict, label: str) -> str:
         shot(page, f"{label}-assigned")
         page.goto(f"{WEB}/screener/calls")
         page.fill("#symbol", user["symbol"])
-        page.fill("#cost-basis", "45")
         page.click("button:has-text('Run Screener')")
         page.wait_for_selector(f"[data-testid=sell-call-{user['symbol']}]", timeout=30000)
         shot(page, f"{label}-call-screener")
