@@ -27,18 +27,93 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           fetch-depth: 1
+          persist-credentials: false
+
+      # plugin_marketplaces accepts only a bare *.git URL or a local path, and
+      # always clones the default branch. Check out the reviewed commits, then
+      # load a local marketplace. The official catalog name is reserved for
+      # GitHub sources under anthropics/, so the local marketplace uses another
+      # name. The catalog's code-review entry fetches claude-plugins-official
+      # at ref main, so that plugin tree is pinned separately.
+      - name: Checkout pinned Claude plugin catalog
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: anthropics/claude-code
+          ref: 61e218495f78cdec575191107a6e0478d56b6d37 # main as of 2026-12-31, 20 commits after v2.1.358
+          path: .pinned/claude-code
+          sparse-checkout: |
+            .claude-plugin
+          persist-credentials: false
+
+      - name: Checkout pinned code-review plugin
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: anthropics/claude-plugins-official
+          ref: c9308d8f85c0dd11919e9c9620743e5246980241 # main as of 2026-12-18
+          path: .pinned/claude-plugins-official
+          sparse-checkout: |
+            plugins/code-review
+          persist-credentials: false
+
+      - name: Assemble pinned local marketplace
+        shell: bash
+        run: |
+          set -euo pipefail
+          catalog=".pinned/claude-code/.claude-plugin/marketplace.json"
+          python3 - "$catalog" <<'PY'
+          import json
+          import sys
+
+          data = json.load(open(sys.argv[1], encoding="utf-8"))
+          if data.get("name") != "claude-code-plugins":
+              raise SystemExit(f"unexpected marketplace name: {data.get('name')}")
+          matches = [p for p in data.get("plugins", []) if p.get("name") == "code-review"]
+          if len(matches) != 1:
+              raise SystemExit("code-review plugin missing from pinned catalog")
+          source = matches[0].get("source")
+          expected = {
+              "source": "git-subdir",
+              "url": "https://github.com/anthropics/claude-plugins-official.git",
+              "path": "plugins/code-review",
+          }
+          if not isinstance(source, dict) or any(source.get(key) != value for key, value in expected.items()):
+              raise SystemExit(f"unexpected code-review source: {source}")
+          print("pinned catalog still points code-review at anthropics/claude-plugins-official plugins/code-review")
+          PY
+
+          plugin_src=".pinned/claude-plugins-official/plugins/code-review"
+          test -f "$plugin_src/.claude-plugin/plugin.json"
+
+          market="${RUNNER_TEMP}/wheel-it-pinned-plugins"
+          rm -rf "$market"
+          mkdir -p "$market/.claude-plugin" "$market/plugins"
+          cp -a "$plugin_src" "$market/plugins/code-review"
+          cat > "$market/.claude-plugin/marketplace.json" <<'EOF'
+          {
+            "name": "wheel-it-pinned-plugins",
+            "description": "Local marketplace assembled from SHA-pinned Anthropic plugin sources",
+            "owner": { "name": "wheel-it" },
+            "plugins": [
+              {
+                "name": "code-review",
+                "source": "./plugins/code-review",
+                "description": "Pinned copy of code-review from anthropics/claude-plugins-official"
+              }
+            ]
+          }
+          EOF
+          rm -rf .pinned
 
       - name: Run Claude Code Review
         id: claude-review
-        uses: anthropics/claude-code-action@v1
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          plugin_marketplaces: 'https://github.com/anthropics/claude-code.git'
-          plugins: 'code-review@claude-code-plugins'
+          plugin_marketplaces: ${{ runner.temp }}/wheel-it-pinned-plugins
+          plugins: 'code-review@wheel-it-pinned-plugins'
           prompt: '/code-review:code-review ${{ github.repository }}/pull/${{ github.event.pull_request.number }}'
           # See https://github.com/anthropics/claude-code-action/blob/main/docs/usage.md
           # or https://code.claude.com/docs/en/cli-reference for available options
-
