@@ -9,7 +9,11 @@ import {
   type OrderIntent,
   type RiskContext,
 } from "../risk/engine";
-import { limitPriceFromQuote, LimitPriceError } from "./limitPrice";
+import {
+  assertLimitPriceBound,
+  limitPriceFromQuote,
+  LimitPriceError,
+} from "./limitPrice";
 
 export class OrderGatewayError extends Error {
   constructor(message: string) {
@@ -28,7 +32,7 @@ export interface GatewayResult {
 }
 
 export class OrderGateway {
-  readonly adapter: BrokerAdapter;
+  adapter: BrokerAdapter;
   readonly config: RiskConfig;
   readonly riskEngine: RiskEngine;
   readonly ledger: OrderLedger;
@@ -291,26 +295,29 @@ export class OrderGateway {
       throw new MarketOrderRejected("market orders are rejected; options orders are limit only");
     }
 
+    const quote = {
+      symbol: intent.symbol,
+      bid: intent.bid ?? null,
+      ask: intent.ask ?? null,
+      timestamp: intent.quoteTimestamp ?? null,
+      delta: intent.delta ?? null,
+    };
     let limitPrice = intent.limitPrice ?? null;
-    if (limitPrice == null) {
-      try {
+    try {
+      if (limitPrice == null) {
         limitPrice = limitPriceFromQuote(
           intent.side,
-          {
-            symbol: intent.symbol,
-            bid: intent.bid ?? null,
-            ask: intent.ask ?? null,
-            timestamp: intent.quoteTimestamp ?? null,
-            delta: intent.delta ?? null,
-          },
+          quote,
           this.config.limitPriceBoundBps,
         );
-      } catch (error) {
-        if (error instanceof LimitPriceError) {
-          throw new OrderGatewayError(error.message);
-        }
-        throw error;
+      } else {
+        assertLimitPriceBound(limitPrice, quote, this.config.limitPriceBoundBps);
       }
+    } catch (error) {
+      if (error instanceof LimitPriceError) {
+        throw new OrderGatewayError(error.message);
+      }
+      throw error;
     }
 
     this.ledger.markStatus(intent.userId, intent.idempotencyKey, "submitting");

@@ -2,7 +2,15 @@ import { authenticateRequest, AuthError } from "./auth/access";
 import { assertNotLiveUrl } from "./broker/endpoints";
 import { decryptSecret, encryptSecret, bytesToB64, b64ToBytes } from "./crypto/envelope";
 import { redactText, safeLog } from "./crypto/redact";
-import { ensureAccount, ensureUser, getOwnedAccount, tradingAccountId } from "./db/users";
+import {
+  ensureAccount,
+  ensureUser,
+  getOwnedAccount,
+  listOwnedAccounts,
+  tradingAccountId,
+} from "./db/users";
+import { MissingRiskSource } from "./sources";
+import { loadAlpacaCalendar } from "./calendar/market";
 import { intentIdempotencyKeyFromPayload } from "./gateway/idempotency";
 import {
   buildAuthorizeUrl,
@@ -12,15 +20,8 @@ import {
   pkceChallenge,
   randomUrlSafe,
 } from "./oauth/alpaca";
-import type { OrderIntent, RiskContext } from "./risk/engine";
 import { parseContract } from "./wheel/state";
 import { TradingAccount } from "./durable/TradingAccount";
-import {
-  AlpacaMarketCalendar,
-  fetchAlpacaCalendar,
-  getMarketCalendar,
-  setProductionMarketCalendar,
-} from "./calendar/market";
 
 export { TradingAccount };
 
@@ -100,8 +101,15 @@ export default {
     await ensureUser(env.DB, user.userId, user.email);
 
     try {
+      await refreshCalendar(env);
       return await route(request, env, url, user.userId);
     } catch (error) {
+      if (
+        error instanceof MissingRiskSource ||
+        (error instanceof Error && error.message.includes("fail closed"))
+      ) {
+        return json({ error: error instanceof Error ? error.message : "fail closed" }, 409);
+      }
       safeLog(`request failed: ${error instanceof Error ? error.message : "error"}`);
       return json({ error: "internal error" }, 500);
     }
@@ -109,18 +117,7 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     const now = new Date();
-    try {
-      const start = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
-      const end = new Date(now.getTime() + 7 * 86_400_000).toISOString().slice(0, 10);
-      const days = await fetchAlpacaCalendar(env.ALPACA_TRADING_BASE_URL, start, end);
-      setProductionMarketCalendar(AlpacaMarketCalendar.fromDays(days));
-    } catch {
-      safeLog("cron calendar refresh failed; fail closed");
-    }
-    const calendar = getMarketCalendar();
-    if (!calendar.isMarketOpen(now) && calendar.sessionCloseOn(now).getTime() > now.getTime()) {
-      // still reconcile outside the open, but skip new market-hours work
-    }
+    await refreshCalendar(env);
     const accounts = await env.DB.prepare(
       "SELECT user_id, account_id FROM account_settings",
     ).all<{ user_id: string; account_id: string }>();
@@ -131,6 +128,7 @@ export default {
       const stub = env.TRADING_ACCOUNT.get(id) as DurableObjectStub<
         import("./durable/TradingAccount").TradingAccount
       >;
+      await stub.submitApprovedOrders(now.toISOString());
       await stub.reconcile(now.toISOString());
     }
   },
@@ -341,17 +339,68 @@ async function handleGetRun(
   return json(row);
 }
 
-function accountFrom(request: Request, url: URL, body?: Record<string, unknown>): string {
-  return (
-    (body?.account_id as string | undefined) ||
-    url.searchParams.get("account_id") ||
-    request.headers.get("X-Wheel-Account") ||
-    "default"
-  );
+async function refreshCalendar(env: Env): Promise<void> {
+  if (env.ENVIRONMENT === "test") {
+    return;
+  }
+  const tokenRow = await env.DB.prepare(
+    "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE provider = 'alpaca' AND key_name = 'oauth_token' LIMIT 1",
+  ).first<{
+    encrypted_value: string;
+    encrypted_dek: string;
+    nonce: string;
+    dek_nonce: string;
+  }>();
+  if (!tokenRow) {
+    await loadAlpacaCalendar({
+      baseUrl: env.ALPACA_TRADING_BASE_URL,
+      headers: {},
+    });
+    return;
+  }
+  try {
+    const token = await decryptSecret(
+      {
+        encryptedValue: b64ToBytes(tokenRow.encrypted_value),
+        encryptedDek: b64ToBytes(tokenRow.encrypted_dek),
+        nonce: b64ToBytes(tokenRow.nonce),
+        dekNonce: b64ToBytes(tokenRow.dek_nonce),
+      },
+      env.WHEEL_TOKEN_KEK,
+    );
+    await loadAlpacaCalendar({
+      baseUrl: env.ALPACA_TRADING_BASE_URL,
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    await loadAlpacaCalendar({
+      baseUrl: env.ALPACA_TRADING_BASE_URL,
+      headers: {},
+    });
+  }
+}
+
+async function resolveAccountId(
+  env: Env,
+  userId: string,
+  requested?: string | null,
+): Promise<string | null> {
+  const owned = await listOwnedAccounts(env.DB, userId);
+  if (requested) {
+    return owned.some((row) => row.account_id === requested) ? requested : null;
+  }
+  if (owned.length === 1) {
+    return owned[0]!.account_id;
+  }
+  if (owned.length === 0) {
+    const accountId = crypto.randomUUID();
+    await ensureAccount(env.DB, userId, accountId);
+    return accountId;
+  }
+  return null;
 }
 
 async function stubFor(env: Env, userId: string, accountId: string) {
-  await ensureAccount(env.DB, userId, accountId);
   const owned = await getOwnedAccount(env.DB, userId, accountId);
   if (!owned) {
     return null;
@@ -365,6 +414,7 @@ async function stubFor(env: Env, userId: string, accountId: string) {
     accountId,
     paper: true,
     liveOptIn: false,
+    budget: Number(owned.budget ?? 10_000),
   });
   return stub;
 }
@@ -381,22 +431,37 @@ async function handleRequestOrder(
   if (body.order_type === "market") {
     return json({ error: "market orders are rejected; options orders are limit only" }, 400);
   }
-  const accountId = accountFrom(request, new URL(request.url), body);
+  const requestedAccount =
+    (body.account_id as string | undefined) ||
+    new URL(request.url).searchParams.get("account_id");
+  const accountId = await resolveAccountId(env, userId, requestedAccount);
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
   }
+  if (env.ENVIRONMENT === "test") {
+    const missing = request.headers.get("X-Wheel-Test-Missing-Source");
+    await stub.configureTestSources({
+      missingQuote: missing === "quote",
+      staleQuote: missing === "stale-quote",
+      missingAccount: missing === "account",
+      missingEarnings: missing === "earnings",
+    });
+  }
   const symbol = String(body.symbol ?? "");
-  let underlying = String(body.underlying ?? "");
-  let strike = body.strike == null ? null : Number(body.strike);
-  let expiry = String(body.expiry ?? "");
+  let underlying = symbol;
+  let strike: number | null = null;
+  let expiry = "";
   try {
     const parsed = parseContract(symbol);
-    underlying = underlying || parsed.underlying;
-    strike = strike ?? parsed.strike;
-    expiry = expiry || parsed.expiry;
+    underlying = parsed.underlying;
+    strike = parsed.strike;
+    expiry = parsed.expiry;
   } catch {
-    underlying = underlying || symbol;
+    underlying = symbol;
   }
   const payload = {
     user_id: userId,
@@ -408,42 +473,32 @@ async function handleRequestOrder(
     intent_type: String(body.intent_type ?? "sell_put"),
     strike,
     expiry,
-    quote_timestamp: String(body.quote_timestamp ?? ""),
   };
   const idempotencyKey = await intentIdempotencyKeyFromPayload(payload);
   const now = testNow(request, env);
-  const intent: OrderIntent = {
-    userId,
-    accountId,
-    symbol,
-    underlying,
-    side: payload.side,
-    qty: payload.qty,
-    intentType: payload.intent_type,
-    notional: 100 * Number(strike ?? 0),
-    idempotencyKey,
-    strike,
-    delta: body.delta == null ? null : Number(body.delta),
-    quoteTimestamp: body.quote_timestamp ? new Date(String(body.quote_timestamp)) : null,
-    earningsDate: body.earnings_date == null ? null : String(body.earnings_date),
-    paper: true,
-    liveOptIn: false,
-    orderType: "limit",
-    bid: body.bid == null ? 1.24 : Number(body.bid),
-    ask: body.ask == null ? 1.26 : Number(body.ask),
-    expiry,
-  };
-  const context: RiskContext = {
-    openPositions: Number(body.open_positions ?? 0),
-    contractsOnSymbol: Number(body.contracts_on_symbol ?? 0),
-    dailyPnl: body.daily_pnl == null ? 0 : Number(body.daily_pnl),
-    dailyNotionalUsed: Number(body.daily_notional_used ?? 0),
-    budgetRemaining: Number(body.budget_remaining ?? 10000),
-    now,
-    paperAccount: true,
-    liveOptIn: false,
-  };
-  const result = await stub.requestOrder(intent, context, now.toISOString());
+  let result;
+  try {
+    result = await stub.requestOrderFromClient(
+      {
+        userId,
+        accountId,
+        symbol,
+        qty: payload.qty,
+        side: payload.side,
+        intentType: payload.intent_type,
+        idempotencyKey,
+      },
+      now.toISOString(),
+    );
+  } catch (error) {
+    if (
+      error instanceof MissingRiskSource ||
+      (error instanceof Error && error.message.includes("fail closed"))
+    ) {
+      return json({ error: error instanceof Error ? error.message : "fail closed" }, 409);
+    }
+    throw error;
+  }
   await auditCopy(env, userId, accountId, "request_order", {
     client_order_id: result.clientOrderId,
     status: result.status,
@@ -462,7 +517,14 @@ async function handleListOrders(
   userId: string,
   url: URL,
 ): Promise<Response> {
-  const accountId = accountFrom(request, url);
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
@@ -481,7 +543,14 @@ async function handleListApprovals(
   userId: string,
   url: URL,
 ): Promise<Response> {
-  const accountId = accountFrom(request, url);
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
@@ -498,32 +567,65 @@ async function handleApprove(
   action: string,
 ): Promise<Response> {
   const url = new URL(request.url);
-  const accountId = accountFrom(request, url);
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
   }
   const now = testNow(request, env);
   try {
-    if (action === "approve") {
-      await stub.approve(approvalId, userId, now.toISOString());
+    if (action === "reject") {
+      await stub.reject(approvalId, userId, now.toISOString());
+      return json({ status: "rejected", approval_id: approvalId });
     }
-    return json({ status: action === "approve" ? "approved" : "rejected", approval_id: approvalId });
-  } catch {
+    await stub.approve(approvalId, userId, now.toISOString());
+    const defer =
+      env.ENVIRONMENT === "test" &&
+      request.headers.get("X-Wheel-Test-Defer-Submit") === "1";
+    if (defer) {
+      return json({ status: "approved", approval_id: approvalId });
+    }
+    const submitted = await stub.submitApproved({
+      userId,
+      approvalId,
+      nowIso: now.toISOString(),
+    });
+    return json({
+      status: submitted.status,
+      approval_id: approvalId,
+      client_order_id: submitted.clientOrderId,
+      reasons: submitted.reasons,
+    });
+  } catch (error) {
+    if (error instanceof MissingRiskSource) {
+      return json({ error: error.message }, 409);
+    }
+    const message = error instanceof Error ? error.message : "not found";
+    if (message.includes("kill switch") || message.includes("expired")) {
+      return json({ error: message }, 409);
+    }
     return notFound();
   }
 }
 
 async function handleGetKill(env: Env, userId: string): Promise<Response> {
-  const rows = await env.DB.prepare(
-    "SELECT account_id, kill_switch FROM account_settings WHERE user_id = ?",
-  )
-    .bind(userId)
-    .all<{ account_id: string; kill_switch: number }>();
-  const accounts = (rows.results ?? []).map((row) => ({
-    account_id: row.account_id,
-    kill_switch: Boolean(row.kill_switch),
-  }));
+  const owned = await listOwnedAccounts(env.DB, userId);
+  const accounts = [];
+  for (const row of owned) {
+    const stub = await stubFor(env, userId, row.account_id);
+    const state = stub ? await stub.killSwitchState() : { tripped: false };
+    accounts.push({
+      account_id: row.account_id,
+      kill_switch: Boolean(state.tripped),
+    });
+  }
   return json({
     tripped: accounts.some((row) => row.kill_switch),
     accounts,
@@ -537,17 +639,21 @@ async function handlePostKill(
 ): Promise<Response> {
   const body = await readJson(request);
   const url = new URL(request.url);
-  const accountId = accountFrom(request, url, body);
-  await ensureAccount(env.DB, userId, accountId);
-  const tripped = body.tripped !== false;
-  await env.DB.prepare(
-    "UPDATE account_settings SET kill_switch = ?, updated_at = ? WHERE user_id = ? AND account_id = ?",
-  )
-    .bind(tripped ? 1 : 0, new Date().toISOString(), userId, accountId)
-    .run();
+  const requested =
+    (body.account_id as string | undefined) || url.searchParams.get("account_id");
+  const accountId = await resolveAccountId(env, userId, requested);
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
-  if (stub && tripped) {
+  if (!stub) {
+    return notFound();
+  }
+  const tripped = body.tripped !== false;
+  if (tripped) {
     await stub.tripKillSwitch(String(body.reason ?? "account kill switch"));
+  } else {
+    await stub.clearKillSwitch();
   }
   return json({ tripped, account_id: accountId });
 }
@@ -566,7 +672,14 @@ async function handlePositions(
   if (!keys) {
     return json({ error: "broker keys not configured" }, 400);
   }
-  const accountId = accountFrom(request, url);
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
+    return notFound();
+  }
   const stub = await stubFor(env, userId, accountId);
   if (!stub) {
     return notFound();
@@ -584,9 +697,12 @@ async function handleAccount(env: Env, userId: string, url: URL): Promise<Respon
   if (!keys) {
     return json({ error: "broker keys not configured" }, 400);
   }
-  const accountId = url.searchParams.get("account_id") || "default";
-  const owned = await getOwnedAccount(env.DB, userId, accountId);
-  if (!owned && url.searchParams.get("account_id")) {
+  const accountId = await resolveAccountId(
+    env,
+    userId,
+    url.searchParams.get("account_id"),
+  );
+  if (!accountId) {
     return notFound();
   }
   return json({
@@ -623,6 +739,7 @@ async function handleOauthStart(
   const state = randomUrlSafe();
   const verifier = randomUrlSafe(48);
   const challenge = await pkceChallenge(verifier);
+  const encryptedVerifier = await encryptSecret(verifier, env.WHEEL_TOKEN_KEK);
   const now = new Date();
   await env.DB.prepare(
     `INSERT INTO oauth_states (state, user_id, code_verifier, redirect_uri, created_at, expires_at)
@@ -631,7 +748,12 @@ async function handleOauthStart(
     .bind(
       state,
       userId,
-      verifier,
+      JSON.stringify({
+        encrypted_value: bytesToB64(encryptedVerifier.encryptedValue),
+        encrypted_dek: bytesToB64(encryptedVerifier.encryptedDek),
+        nonce: bytesToB64(encryptedVerifier.nonce),
+        dek_nonce: bytesToB64(encryptedVerifier.dekNonce),
+      }),
       redirectUri,
       now.toISOString(),
       new Date(now.getTime() + 10 * 60_000).toISOString(),
@@ -681,13 +803,28 @@ async function handleOauthCallback(
   }
   const clientId = env.ALPACA_OAUTH_CLIENT_ID ?? "";
   const clientSecret = env.ALPACA_OAUTH_CLIENT_SECRET ?? "";
+  const packed = JSON.parse(row.code_verifier) as {
+    encrypted_value: string;
+    encrypted_dek: string;
+    nonce: string;
+    dek_nonce: string;
+  };
+  const verifier = await decryptSecret(
+    {
+      encryptedValue: b64ToBytes(packed.encrypted_value),
+      encryptedDek: b64ToBytes(packed.encrypted_dek),
+      nonce: b64ToBytes(packed.nonce),
+      dekNonce: b64ToBytes(packed.dek_nonce),
+    },
+    env.WHEEL_TOKEN_KEK,
+  );
   const token = await exchangeAuthorizationCode({
     tokenUrl: env.ALPACA_OAUTH_TOKEN_URL,
     clientId,
     clientSecret,
     redirectUri: row.redirect_uri,
     code,
-    verifier: row.code_verifier,
+    verifier,
   });
   await ensureUser(env.DB, row.user_id, null);
   const blob = await encryptSecret(token.accessToken, env.WHEEL_TOKEN_KEK);

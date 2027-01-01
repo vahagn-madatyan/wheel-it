@@ -35,11 +35,23 @@ export function assertNotLiveTradingUrl(url: string | null | undefined): void {
   assertNotLiveUrl(url);
 }
 
+const OAUTH_TOKEN_HOSTS = new Set([
+  "api.alpaca.markets",
+  "oauth.local.test",
+  "127.0.0.1",
+  "localhost",
+]);
+
 /** OAuth token exchange is the only allowed call to api.alpaca.markets. */
 export function assertOauthTokenUrl(url: string): void {
   const parsed = new URL(url);
   if (parsed.pathname !== "/oauth/token") {
     throw new LiveEndpointRefused("OAuth token URL must be /oauth/token");
+  }
+  if (!OAUTH_TOKEN_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new LiveEndpointRefused(
+      `OAuth token host refused: ${parsed.hostname}`,
+    );
   }
 }
 

@@ -4,6 +4,11 @@ import { authHeaders } from "./helpers";
 
 const USER_A = "user-a";
 const USER_B = "user-b";
+const NOW = "2026-06-15T14:00:00Z";
+
+function tradeHeaders(userId: string, extra: Record<string, string> = {}): HeadersInit {
+  return { ...authHeaders(userId), "X-Wheel-Test-Now": NOW, ...extra };
+}
 
 describe("API tenant isolation and paper defaults", () => {
   it("rejects unauthenticated requests", async () => {
@@ -64,43 +69,45 @@ describe("API tenant isolation and paper defaults", () => {
   });
 
   it("reports kill switch tripped if any account row is tripped", async () => {
-    await SELF.fetch("https://example.com/api/kill-switch?account_id=acct-1", {
+    const first = await SELF.fetch("https://example.com/api/orders", {
       method: "POST",
-      headers: authHeaders(USER_A),
-      body: JSON.stringify({ tripped: false, account_id: "acct-1" }),
+      headers: tradeHeaders(USER_A),
+      body: JSON.stringify({
+        symbol: "AAPL260717P00050000",
+        intent_type: "sell_put",
+        qty: 1,
+      }),
     });
-    await SELF.fetch("https://example.com/api/kill-switch?account_id=acct-2", {
+    expect(first.status).toBe(200);
+    const listed = await SELF.fetch("https://example.com/api/kill-switch", {
+      headers: authHeaders(USER_A),
+    });
+    const before = (await listed.json()) as {
+      accounts: Array<{ account_id: string }>;
+    };
+    const accountId = before.accounts[0]?.account_id;
+    expect(accountId).toBeTruthy();
+    await SELF.fetch(`https://example.com/api/kill-switch?account_id=${accountId}`, {
       method: "POST",
       headers: authHeaders(USER_A),
-      body: JSON.stringify({ tripped: true, account_id: "acct-2" }),
+      body: JSON.stringify({ tripped: true, account_id: accountId }),
     });
     const response = await SELF.fetch("https://example.com/api/kill-switch", {
       headers: authHeaders(USER_A),
     });
     expect(response.status).toBe(200);
-    const body = (await response.json()) as {
-      tripped: boolean;
-      accounts: Array<{ account_id: string }>;
-    };
+    const body = (await response.json()) as { tripped: boolean };
     expect(body.tripped).toBe(true);
   });
 
   it("queues a paper order without submitting", async () => {
     const response = await SELF.fetch("https://example.com/api/orders", {
       method: "POST",
-      headers: {
-        ...authHeaders(USER_A),
-        "X-Wheel-Test-Now": "2026-06-15T14:00:00Z",
-      },
+      headers: tradeHeaders("user-queue"),
       body: JSON.stringify({
-        symbol: "AAPL260717P00150000",
-        underlying: "AAPL",
+        symbol: "AAPL260717P00050000",
         intent_type: "sell_put",
         qty: 1,
-        strike: 50,
-        delta: -0.2,
-        earnings_date: "2026-08-01",
-        quote_timestamp: "2026-06-15T13:59:30Z",
         paper: true,
       }),
     });
@@ -114,7 +121,7 @@ describe("API tenant isolation and paper defaults", () => {
       method: "POST",
       headers: authHeaders(USER_A),
       body: JSON.stringify({
-        symbol: "AAPL260717P00150000",
+        symbol: "AAPL260717P00050000",
         intent_type: "sell_put",
         order_type: "market",
       }),
@@ -123,16 +130,27 @@ describe("API tenant isolation and paper defaults", () => {
   });
 
   it("returns 404 for another user's account snapshot", async () => {
-    await SELF.fetch("https://example.com/api/orders?account_id=acct-a", {
-      headers: authHeaders(USER_A),
+    const created = await SELF.fetch("https://example.com/api/orders", {
+      method: "POST",
+      headers: tradeHeaders("owner-a"),
+      body: JSON.stringify({
+        symbol: "AAPL260717P00050000",
+        intent_type: "sell_put",
+        qty: 1,
+      }),
     });
+    expect(created.status).toBe(200);
+    const ownerKill = await SELF.fetch("https://example.com/api/kill-switch", {
+      headers: authHeaders("owner-a"),
+    });
+    const ownerBody = (await ownerKill.json()) as {
+      accounts: Array<{ account_id: string }>;
+    };
+    const accountId = ownerBody.accounts[0]?.account_id;
     const stolen = await SELF.fetch(
-      "https://example.com/api/orders?account_id=acct-a",
+      `https://example.com/api/orders?account_id=${accountId}`,
       { headers: authHeaders(USER_B) },
     );
-    // User B gets their own empty account namespace, never user A's orders.
-    const body = (await stolen.json()) as { orders?: unknown[] };
-    expect(stolen.status).toBe(200);
-    expect(body.orders ?? []).toEqual([]);
+    expect(stolen.status).toBe(404);
   });
 });

@@ -162,7 +162,12 @@ export class RiskEngine {
       reject(decision, "earnings date is missing; fail closed");
       return;
     }
-    const today = context.now.toISOString().slice(0, 10);
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/New_York",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(context.now);
     const earnings = intent.earningsDate.slice(0, 10);
     const days = Math.round(
       (Date.parse(`${earnings}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) /

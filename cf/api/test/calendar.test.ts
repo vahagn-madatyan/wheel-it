@@ -27,6 +27,13 @@ describe("market calendar", () => {
     );
   });
 
+  it("treats July 3, 2026 as closed when the Alpaca calendar has no session", () => {
+    const calendar = AlpacaMarketCalendar.fromDays([
+      { date: "2026-07-02", open: "09:30", close: "16:00" },
+    ]);
+    expect(calendar.isMarketOpen(new Date("2026-07-03T14:00:00Z"))).toBe(false);
+  });
+
   it("cannot be forced open by env", () => {
     const calendar = new WeekdayMarketCalendar();
     const afterClose = new Date("2026-06-15T20:30:00Z");

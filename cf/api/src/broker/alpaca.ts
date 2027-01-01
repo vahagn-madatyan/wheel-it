@@ -1,5 +1,6 @@
 import { assertNotLiveUrl, tradingBaseUrl } from "./endpoints";
 import type {
+  BrokerAccount,
   BrokerAdapter,
   BrokerOrder,
   BrokerPosition,
@@ -169,12 +170,39 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
       quotes?: Record<string, { bp?: number; ap?: number; t?: string }>;
     };
     const quote = body.quotes?.[symbol];
+    let delta: number | null = null;
+    const snap = await fetch(
+      `${this.baseUrl}/v2/options/snapshots?symbols=${encodeURIComponent(symbol)}`,
+      { headers: this.headers() },
+    );
+    if (snap.ok) {
+      const snapBody = (await snap.json()) as {
+        snapshots?: Record<string, { greeks?: { delta?: number } }>;
+      };
+      delta = snapBody.snapshots?.[symbol]?.greeks?.delta ?? null;
+    }
     return {
       symbol,
       bid: quote?.bp ?? null,
       ask: quote?.ap ?? null,
       timestamp: quote?.t ? new Date(quote.t) : null,
-      delta: null,
+      delta,
+    };
+  }
+
+  async getAccount(): Promise<BrokerAccount> {
+    const response = await fetch(`${this.baseUrl}/v2/account`, {
+      headers: this.headers(),
+    });
+    if (!response.ok) {
+      return { equity: null, lastEquity: null, cash: null, buyingPower: null };
+    }
+    const body = (await response.json()) as Record<string, unknown>;
+    return {
+      equity: body.equity == null ? null : Number(body.equity),
+      lastEquity: body.last_equity == null ? null : Number(body.last_equity),
+      cash: body.cash == null ? null : Number(body.cash),
+      buyingPower: body.buying_power == null ? null : Number(body.buying_power),
     };
   }
 }

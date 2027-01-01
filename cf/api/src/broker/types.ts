@@ -35,6 +35,13 @@ export interface Quote {
   delta: number | null;
 }
 
+export interface BrokerAccount {
+  equity: number | null;
+  lastEquity: number | null;
+  cash: number | null;
+  buyingPower: number | null;
+}
+
 export interface BrokerAdapter {
   readonly paper: boolean;
   submitOrder(request: SubmitOrderRequest): Promise<BrokerOrder>;
@@ -45,5 +52,6 @@ export interface BrokerAdapter {
   ): Promise<BrokerOrder>;
   getPositions(): Promise<BrokerPosition[]>;
   getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
-  getQuote?(symbol: string): Promise<Quote>;
+  getQuote(symbol: string): Promise<Quote>;
+  getAccount(): Promise<BrokerAccount>;
 }

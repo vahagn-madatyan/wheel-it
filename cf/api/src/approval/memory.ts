@@ -2,7 +2,6 @@ import { DEFAULT_RISK_CONFIG, type RiskConfig } from "../risk/config";
 import {
   approvalExpiresAt,
   getMarketCalendar,
-  type MarketCalendar,
 } from "../calendar/market";
 
 export class ApprovalError extends Error {
@@ -27,10 +26,7 @@ export interface Approval {
 export class ApprovalStore {
   private readonly approvals = new Map<string, Approval>();
 
-  constructor(
-    readonly config: RiskConfig = DEFAULT_RISK_CONFIG,
-    private readonly calendar: MarketCalendar = getMarketCalendar(),
-  ) {}
+  constructor(readonly config: RiskConfig = DEFAULT_RISK_CONFIG) {}
 
   create(input: {
     userId: string;
@@ -42,7 +38,7 @@ export class ApprovalStore {
     const expiresAt = approvalExpiresAt(
       created,
       this.config.approvalTtlSeconds * 1000,
-      this.calendar,
+      getMarketCalendar(),
     );
     const approval: Approval = {
       approvalId: crypto.randomUUID(),

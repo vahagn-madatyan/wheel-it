@@ -1,4 +1,5 @@
 import type {
+  BrokerAccount,
   BrokerAdapter,
   BrokerOrder,
   BrokerPosition,
@@ -15,6 +16,15 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   private readonly orders = new Map<string, BrokerOrder>();
   private positions: BrokerPosition[] = [];
   quotes = new Map<string, Quote>();
+  account: BrokerAccount = {
+    equity: 10_000,
+    lastEquity: 10_000,
+    cash: 10_000,
+    buyingPower: 10_000,
+  };
+  missingQuote = false;
+  staleQuote = false;
+  missingAccount = false;
 
   constructor(readonly paper = true) {}
 
@@ -80,14 +90,28 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   }
 
   async getQuote(symbol: string): Promise<Quote> {
-    return (
-      this.quotes.get(symbol) ?? {
-        symbol,
-        bid: 1.2,
-        ask: 1.3,
-        timestamp: new Date(),
-        delta: -0.2,
-      }
-    );
+    if (this.missingQuote) {
+      return { symbol, bid: null, ask: null, timestamp: null, delta: null };
+    }
+    const stored = this.quotes.get(symbol);
+    if (stored) {
+      return stored;
+    }
+    return {
+      symbol,
+      bid: 1.24,
+      ask: 1.26,
+      timestamp: this.staleQuote
+        ? new Date(Date.now() - 2 * 3600_000)
+        : new Date(),
+      delta: -0.2,
+    };
+  }
+
+  async getAccount(): Promise<BrokerAccount> {
+    if (this.missingAccount) {
+      return { equity: null, lastEquity: null, cash: null, buyingPower: null };
+    }
+    return { ...this.account };
   }
 }

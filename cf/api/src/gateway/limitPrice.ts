@@ -28,3 +28,20 @@ export function limitPriceFromQuote(
   }
   return Math.round(raw * 100) / 100;
 }
+
+export function assertLimitPriceBound(
+  limitPrice: number,
+  quote: Quote,
+  boundBps: number,
+): void {
+  if (quote.bid == null || quote.ask == null) {
+    throw new LimitPriceError("fresh quote is missing; fail closed");
+  }
+  const mid = (quote.bid + quote.ask) / 2;
+  const bound = boundBps / 10_000;
+  const min = mid * (1 - bound);
+  const max = mid * (1 + bound);
+  if (limitPrice < min || limitPrice > max) {
+    throw new LimitPriceError("limit price is outside the configured bound");
+  }
+}

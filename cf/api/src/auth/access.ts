@@ -106,14 +106,21 @@ export async function authenticateRequest(
   if (!team) {
     throw new AuthError("Access team domain is not configured");
   }
+  const expectedIss = `https://${team}`;
+  if (decoded.payload.iss !== expectedIss) {
+    throw new AuthError("invalid issuer");
+  }
+  const kid = decoded.header.kid;
+  if (typeof kid !== "string" || !kid) {
+    throw new AuthError("missing kid");
+  }
   const certsUrl = `https://${team}/cdn-cgi/access/certs`;
   const certsResponse = await fetch(certsUrl);
   if (!certsResponse.ok) {
     throw new AuthError("unable to load Access certs");
   }
-  const certs = (await certsResponse.json()) as { keys?: JsonWebKey[] };
-  const kid = decoded.header.kid;
-  const jwk = (certs.keys ?? []).find((key) => (key as { kid?: string }).kid === kid) ?? certs.keys?.[0];
+  const certs = (await certsResponse.json()) as { keys?: Array<JsonWebKey & { kid?: string }> };
+  const jwk = (certs.keys ?? []).find((key) => key.kid === kid);
   if (!jwk) {
     throw new AuthError("no Access signing key");
   }

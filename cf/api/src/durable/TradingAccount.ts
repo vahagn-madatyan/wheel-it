@@ -3,11 +3,24 @@ import { ApprovalStore } from "../approval/memory";
 import { FakeBrokerAdapter } from "../broker/fake";
 import { AlpacaBrokerAdapter } from "../broker/alpaca";
 import { assertNotLiveUrl } from "../broker/endpoints";
+import type { BrokerAdapter } from "../broker/types";
+import { decryptSecret, b64ToBytes } from "../crypto/envelope";
+import {
+  FailClosedEarningsProvider,
+  FinnhubEarningsProvider,
+  TestEarningsProvider,
+  type EarningsProvider,
+} from "../earnings";
 import { OrderGateway, type GatewayResult } from "../gateway/orderGateway";
 import { KillSwitchRegistry } from "../killSwitch";
 import { OrderLedger, type LedgerEntry } from "../ledger/memory";
 import { DEFAULT_RISK_CONFIG } from "../risk/config";
 import type { OrderIntent, RiskContext } from "../risk/engine";
+import {
+  buildServerRiskInputs,
+  MissingRiskSource,
+  type ClientOrderRequest,
+} from "../sources";
 import { updateWheelState } from "../wheel/state";
 
 interface AccountMeta {
@@ -15,10 +28,14 @@ interface AccountMeta {
   accountId: string;
   paper: boolean;
   liveOptIn: boolean;
+  budget: number;
 }
 
 export class TradingAccount extends DurableObject<Env> {
   private gateway: OrderGateway | null = null;
+  private adapter: BrokerAdapter | null = null;
+  private earnings: EarningsProvider = new FailClosedEarningsProvider();
+  private testEarnings = new TestEarningsProvider();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -124,8 +141,8 @@ export class TradingAccount extends DurableObject<Env> {
     if (kill && Number(kill.tripped) === 1 && meta) {
       kills.tripAccount(meta.accountId, String(kill.reason ?? "account kill switch"));
     }
-    const adapter = this.buildAdapter();
-    this.gateway = new OrderGateway(adapter, {
+    this.adapter = this.buildTestOrPlaceholderAdapter();
+    this.gateway = new OrderGateway(this.adapter, {
       ledger,
       approvals,
       killSwitches: kills,
@@ -133,17 +150,59 @@ export class TradingAccount extends DurableObject<Env> {
     });
   }
 
-  private buildAdapter() {
+  private buildTestOrPlaceholderAdapter(): BrokerAdapter {
     const base = this.env.ALPACA_TRADING_BASE_URL;
     assertNotLiveUrl(base);
     if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
-      if (base.includes("127.0.0.1") || base.includes("localhost") || this.env.ENVIRONMENT === "test") {
-        return new FakeBrokerAdapter(true);
-      }
+      this.earnings = this.testEarnings;
+      return new FakeBrokerAdapter(true);
     }
-    return new AlpacaBrokerAdapter(
-      { apiKey: "unused", secretKey: "unused" },
-      { paper: true, urlOverride: base },
+    return new FakeBrokerAdapter(true);
+  }
+
+  private async ensureProductionAdapter(): Promise<void> {
+    if (this.env.ENVIRONMENT === "test" || this.env.ENVIRONMENT === "local") {
+      return;
+    }
+    const meta = this.readMeta();
+    if (!meta) {
+      throw new Error("account not initialized");
+    }
+    const token = await this.loadOauthToken(meta.userId);
+    if (!token) {
+      throw new MissingRiskSource("broker token missing; fail closed");
+    }
+    this.adapter = new AlpacaBrokerAdapter(
+      { oauthToken: token },
+      { paper: true, urlOverride: this.env.ALPACA_TRADING_BASE_URL },
+    );
+    this.earnings = new FinnhubEarningsProvider(this.env.FINNHUB_API_KEY);
+    const gateway = this.requireGateway();
+    gateway.adapter = this.adapter;
+  }
+
+  private async loadOauthToken(userId: string): Promise<string | null> {
+    const row = await this.env.DB.prepare(
+      "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = 'alpaca' AND key_name = 'oauth_token'",
+    )
+      .bind(userId)
+      .first<{
+        encrypted_value: string;
+        encrypted_dek: string;
+        nonce: string;
+        dek_nonce: string;
+      }>();
+    if (!row) {
+      return null;
+    }
+    return decryptSecret(
+      {
+        encryptedValue: b64ToBytes(row.encrypted_value),
+        encryptedDek: b64ToBytes(row.encrypted_dek),
+        nonce: b64ToBytes(row.nonce),
+        dekNonce: b64ToBytes(row.dek_nonce),
+      },
+      this.env.WHEEL_TOKEN_KEK,
     );
   }
 
@@ -162,51 +221,70 @@ export class TradingAccount extends DurableObject<Env> {
     }
     this.sql().exec(
       "INSERT OR REPLACE INTO meta (k, v) VALUES ('account', ?)",
-      JSON.stringify(meta),
+      JSON.stringify({ ...meta, budget: meta.budget ?? 10_000 }),
     );
   }
 
-  private persist(): void {
+  async configureTestSources(flags: {
+    missingQuote?: boolean;
+    staleQuote?: boolean;
+    missingAccount?: boolean;
+    missingEarnings?: boolean;
+  }): Promise<void> {
+    if (this.env.ENVIRONMENT !== "test") {
+      throw new Error("test sources are not available");
+    }
+    const adapter = this.adapter;
+    if (adapter instanceof FakeBrokerAdapter) {
+      adapter.missingQuote = Boolean(flags.missingQuote);
+      adapter.staleQuote = Boolean(flags.staleQuote);
+      adapter.missingAccount = Boolean(flags.missingAccount);
+    }
+    this.testEarnings.missing = Boolean(flags.missingEarnings);
+  }
+
+  private async persist(): Promise<void> {
     if (!this.gateway) {
       return;
     }
-    for (const entry of this.gateway.ledger.listByStatus("pending_approval")
-      .concat(this.gateway.ledger.listByStatus("approved"))
-      .concat(this.gateway.ledger.listByStatus("submitting"))
-      .concat(this.gateway.ledger.listByStatus("submitted"))
-      .concat(this.gateway.ledger.listByStatus("rejected"))
-      .concat(this.gateway.ledger.listByStatus("expired"))) {
-      this.writeLedger(entry);
-    }
-    // Also persist any other statuses by scanning via listForUser if meta exists.
     const meta = this.readMeta();
-    if (meta) {
-      for (const entry of this.gateway.ledger.listForUser(meta.userId)) {
-        this.writeLedger(entry);
-      }
-      for (const approval of this.gateway.approvals.listForUser(meta.userId)) {
-        this.sql().exec(
-          `INSERT OR REPLACE INTO approvals
-           (approval_id, user_id, account_id, client_order_id, status, created_at, expires_at, decided_at, auto_approved)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          approval.approvalId,
-          approval.userId,
-          approval.accountId,
-          approval.clientOrderId,
-          approval.status,
-          approval.createdAt.toISOString(),
-          approval.expiresAt.toISOString(),
-          approval.decidedAt ? approval.decidedAt.toISOString() : null,
-          approval.autoApproved ? 1 : 0,
-        );
-      }
-      const tripped = this.gateway.killSwitches.accountTripped(meta.accountId);
+    if (!meta) {
+      return;
+    }
+    for (const entry of this.gateway.ledger.listForUser(meta.userId)) {
+      this.writeLedger(entry);
+      await this.writeD1Ledger(entry);
+    }
+    for (const approval of this.gateway.approvals.listForUser(meta.userId)) {
       this.sql().exec(
-        "UPDATE kill_switch SET tripped = ?, reason = ? WHERE id = 1",
-        tripped ? 1 : 0,
-        tripped ? this.gateway.killSwitches.accountReason(meta.accountId) ?? "" : null,
+        `INSERT OR REPLACE INTO approvals
+         (approval_id, user_id, account_id, client_order_id, status, created_at, expires_at, decided_at, auto_approved)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        approval.approvalId,
+        approval.userId,
+        approval.accountId,
+        approval.clientOrderId,
+        approval.status,
+        approval.createdAt.toISOString(),
+        approval.expiresAt.toISOString(),
+        approval.decidedAt ? approval.decidedAt.toISOString() : null,
+        approval.autoApproved ? 1 : 0,
       );
     }
+    const tripped = this.gateway.killSwitches.accountTripped(meta.accountId);
+    const reason = tripped
+      ? this.gateway.killSwitches.accountReason(meta.accountId) ?? ""
+      : null;
+    this.sql().exec(
+      "UPDATE kill_switch SET tripped = ?, reason = ? WHERE id = 1",
+      tripped ? 1 : 0,
+      reason,
+    );
+    await this.env.DB.prepare(
+      "UPDATE account_settings SET kill_switch = ?, updated_at = ? WHERE user_id = ? AND account_id = ?",
+    )
+      .bind(tripped ? 1 : 0, new Date().toISOString(), meta.userId, meta.accountId)
+      .run();
   }
 
   private writeLedger(entry: LedgerEntry): void {
@@ -232,6 +310,40 @@ export class TradingAccount extends DurableObject<Env> {
     );
   }
 
+  private async writeD1Ledger(entry: LedgerEntry): Promise<void> {
+    await this.env.DB.prepare(
+      `INSERT INTO order_ledger
+       (id, user_id, account_id, client_order_id, symbol, intent_type, qty, notional, status,
+        broker_order_id, approval_id, reject_reasons, intent_payload, created_at, submitted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id, client_order_id) DO UPDATE SET
+         status = excluded.status,
+         broker_order_id = excluded.broker_order_id,
+         approval_id = excluded.approval_id,
+         reject_reasons = excluded.reject_reasons,
+         intent_payload = excluded.intent_payload,
+         submitted_at = excluded.submitted_at`,
+    )
+      .bind(
+        `${entry.userId}:${entry.clientOrderId}`,
+        entry.userId,
+        entry.accountId,
+        entry.clientOrderId,
+        entry.symbol,
+        entry.intentType,
+        entry.qty,
+        entry.notional,
+        entry.status,
+        entry.brokerOrderId ?? null,
+        entry.approvalId ?? null,
+        JSON.stringify(entry.rejectReasons ?? []),
+        entry.intentPayload ? JSON.stringify(entry.intentPayload) : null,
+        entry.createdAt.toISOString(),
+        entry.submittedAt ? entry.submittedAt.toISOString() : null,
+      )
+      .run();
+  }
+
   private requireGateway(): OrderGateway {
     if (!this.gateway) {
       this.restore();
@@ -242,17 +354,72 @@ export class TradingAccount extends DurableObject<Env> {
     return this.gateway;
   }
 
-  async requestOrder(
-    intent: OrderIntent,
-    context: RiskContext,
+  private async applyGlobalKillSwitch(): Promise<void> {
+    const row = await this.env.DB.prepare(
+      "SELECT tripped, reason FROM global_kill_switch WHERE id = 1",
+    ).first<{ tripped: number; reason: string | null }>();
+    const gateway = this.requireGateway();
+    if (row && Number(row.tripped) === 1) {
+      gateway.killSwitches.tripGlobal(row.reason ?? "global kill switch");
+    } else {
+      gateway.killSwitches.clearGlobal();
+    }
+  }
+
+  private async serverInputs(
+    request: ClientOrderRequest,
+    now: Date,
+  ): Promise<{ intent: OrderIntent; context: RiskContext }> {
+    await this.ensureProductionAdapter();
+    const meta = this.readMeta();
+    if (!meta) {
+      throw new Error("account not initialized");
+    }
+    const built = await buildServerRiskInputs({
+      request,
+      adapter: this.requireGateway().adapter,
+      earnings: this.earnings,
+      ledger: this.requireGateway().ledger,
+      budget: meta.budget ?? 10_000,
+      now,
+    });
+    if (this.env.ENVIRONMENT === "test") {
+      const adapter = this.adapter;
+      if (!(adapter instanceof FakeBrokerAdapter && adapter.staleQuote)) {
+        built.intent.quoteTimestamp = new Date(now.getTime() - 30_000);
+      } else {
+        built.intent.quoteTimestamp = new Date(now.getTime() - 2 * 3600_000);
+      }
+    }
+    return built;
+  }
+
+  async requestOrderFromClient(
+    request: ClientOrderRequest,
     nowIso: string,
   ): Promise<GatewayResult> {
+    await this.applyGlobalKillSwitch();
+    let built;
+    try {
+      built = await this.serverInputs(request, new Date(nowIso));
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : "fail closed");
+    }
     const result = await this.requireGateway().requestOrder(
-      reviveIntent(intent),
-      reviveContext(context, nowIso),
+      built.intent,
+      built.context,
       new Date(nowIso),
     );
-    this.persist();
+    const entry = this.requireGateway().ledger.get(request.userId, request.idempotencyKey);
+    if (entry) {
+      entry.intentPayload = {
+        symbol: request.symbol,
+        qty: request.qty,
+        side: request.side,
+        intentType: request.intentType,
+      };
+    }
+    await this.persist();
     await this.scheduleAlarm();
     return result;
   }
@@ -263,25 +430,90 @@ export class TradingAccount extends DurableObject<Env> {
     if (approval) {
       this.requireGateway().ledger.markStatus(userId, approval.clientOrderId, "approved");
     }
-    this.persist();
+    await this.persist();
+    await this.scheduleAlarm();
+  }
+
+  async reject(approvalId: string, userId: string, nowIso: string): Promise<void> {
+    this.requireGateway().approvals.reject(approvalId, userId, new Date(nowIso));
+    const approval = this.requireGateway().approvals.get(approvalId);
+    if (approval) {
+      this.requireGateway().ledger.markStatus(userId, approval.clientOrderId, "rejected");
+    }
+    await this.persist();
   }
 
   async submitApproved(input: {
     userId: string;
     approvalId: string;
-    intent: OrderIntent;
-    context: RiskContext;
     nowIso: string;
   }): Promise<GatewayResult> {
+    await this.applyGlobalKillSwitch();
+    const approval = this.requireGateway().approvals.get(input.approvalId);
+    if (!approval || approval.userId !== input.userId) {
+      throw new Error("approval not found");
+    }
+    const entry = this.requireGateway().ledger.get(input.userId, approval.clientOrderId);
+    if (!entry) {
+      throw new Error("ledger entry missing for approval");
+    }
+    const payload = entry.intentPayload ?? {};
+    const built = await this.serverInputs(
+      {
+        userId: input.userId,
+        accountId: entry.accountId,
+        symbol: entry.symbol,
+        qty: entry.qty,
+        side: String(payload.side ?? "sell"),
+        intentType: entry.intentType,
+        idempotencyKey: entry.clientOrderId,
+      },
+      new Date(input.nowIso),
+    );
     const result = await this.requireGateway().submitApprovedOrder({
       userId: input.userId,
       approvalId: input.approvalId,
-      intent: reviveIntent(input.intent),
-      context: reviveContext(input.context, input.nowIso),
+      intent: built.intent,
+      context: built.context,
       now: new Date(input.nowIso),
     });
-    this.persist();
+    await this.persist();
     return result;
+  }
+
+  async submitApprovedOrders(nowIso: string): Promise<GatewayResult[]> {
+    const meta = this.readMeta();
+    if (!meta) {
+      return [];
+    }
+    const results: GatewayResult[] = [];
+    for (const approval of this.requireGateway().approvals.listForUser(meta.userId)) {
+      if (approval.status !== "approved") {
+        continue;
+      }
+      const entry = this.requireGateway().ledger.get(meta.userId, approval.clientOrderId);
+      if (!entry || entry.status !== "approved") {
+        continue;
+      }
+      try {
+        results.push(
+          await this.submitApproved({
+            userId: meta.userId,
+            approvalId: approval.approvalId,
+            nowIso,
+          }),
+        );
+      } catch (error) {
+        results.push({
+          status: "approved",
+          clientOrderId: approval.clientOrderId,
+          approvalId: approval.approvalId,
+          reasons: [error instanceof Error ? error.message : "submit refused"],
+          idempotentReplay: false,
+        });
+      }
+    }
+    return results;
   }
 
   async reconcile(nowIso: string): Promise<GatewayResult[]> {
@@ -289,7 +521,7 @@ export class TradingAccount extends DurableObject<Env> {
       undefined,
       new Date(nowIso),
     );
-    this.persist();
+    await this.persist();
     return results;
   }
 
@@ -299,7 +531,30 @@ export class TradingAccount extends DurableObject<Env> {
       throw new Error("account not initialized");
     }
     this.requireGateway().killSwitches.tripAccount(meta.accountId, reason);
-    this.persist();
+    await this.persist();
+  }
+
+  async clearKillSwitch(): Promise<void> {
+    const meta = this.readMeta();
+    if (!meta) {
+      throw new Error("account not initialized");
+    }
+    this.requireGateway().killSwitches.clearAccount(meta.accountId);
+    await this.persist();
+  }
+
+  async killSwitchState(): Promise<{ tripped: boolean; reason: string | null }> {
+    const meta = this.readMeta();
+    if (!meta) {
+      return { tripped: false, reason: null };
+    }
+    const tripped = this.requireGateway().killSwitches.accountTripped(meta.accountId);
+    return {
+      tripped,
+      reason: tripped
+        ? this.requireGateway().killSwitches.accountReason(meta.accountId) ?? null
+        : null,
+    };
   }
 
   async snapshot(userId: string): Promise<{
@@ -312,6 +567,7 @@ export class TradingAccount extends DurableObject<Env> {
     if (!meta || meta.userId !== userId) {
       throw new Error("not found");
     }
+    await this.ensureProductionAdapter();
     const gateway = this.requireGateway();
     const positions = await gateway.adapter.getPositions();
     const wheel = updateWheelState(positions);
@@ -338,41 +594,13 @@ export class TradingAccount extends DurableObject<Env> {
         }
       }
     }
+    await this.submitApprovedOrders(now.toISOString());
     await gateway.reconcileSubmittingOrders(undefined, now);
-    this.persist();
+    await this.persist();
     await this.scheduleAlarm();
   }
 
   private async scheduleAlarm(): Promise<void> {
-    const gateway = this.requireGateway();
-    const meta = this.readMeta();
-    let next: number | null = Date.now() + 60_000;
-    if (meta) {
-      for (const approval of gateway.approvals.listForUser(meta.userId)) {
-        if (approval.status === "pending") {
-          const ts = approval.expiresAt.getTime();
-          if (next == null || ts < next) {
-            next = ts;
-          }
-        }
-      }
-    }
-    if (next != null) {
-      await this.ctx.storage.setAlarm(Math.max(next, Date.now() + 1_000));
-    }
+    await this.ctx.storage.setAlarm(Date.now() + 1_000);
   }
-}
-
-function reviveIntent(intent: OrderIntent): OrderIntent {
-  const revived: OrderIntent = { ...intent };
-  if (intent.quoteTimestamp) {
-    revived.quoteTimestamp = new Date(intent.quoteTimestamp);
-  } else if (intent.quoteTimestamp === null) {
-    revived.quoteTimestamp = null;
-  }
-  return revived;
-}
-
-function reviveContext(context: RiskContext, nowIso: string): RiskContext {
-  return { ...context, now: new Date(nowIso) };
 }

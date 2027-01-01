@@ -25,6 +25,9 @@ describe("production wiring and broker bypass", () => {
     expect(source).toContain(
       "https://wheel-it-api.vmadatyan96.workers.dev/api/alpaca/oauth/callback",
     );
+    const market = readFileSync(join(ROOT, "src/calendar/market.ts"), "utf8");
+    expect(market).toContain("new MissingCalendar()");
+    expect(market).not.toContain("productionCalendar: MarketCalendar = new WeekdayMarketCalendar()");
   });
 
   it("requires D1 migration fields for the ledger contract", () => {
@@ -45,5 +48,7 @@ describe("production wiring and broker bypass", () => {
     expect(index).not.toContain("submitOrder(");
     expect(durable).toContain("submitApproved");
     expect(durable).toContain("submitApprovedOrder");
+    expect(durable).toContain("oauth_token");
+    expect(durable).not.toContain('apiKey: "unused"');
   });
 });

@@ -14,6 +14,19 @@ export async function ensureUser(
     .run();
 }
 
+export async function listOwnedAccounts(
+  db: D1Database,
+  userId: string,
+): Promise<Array<{ account_id: string; budget: number; kill_switch: number }>> {
+  const rows = await db
+    .prepare(
+      "SELECT account_id, budget, kill_switch FROM account_settings WHERE user_id = ?",
+    )
+    .bind(userId)
+    .all<{ account_id: string; budget: number; kill_switch: number }>();
+  return rows.results ?? [];
+}
+
 export async function getOwnedAccount(
   db: D1Database,
   userId: string,

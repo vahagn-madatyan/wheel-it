@@ -152,8 +152,9 @@ export class MissingCalendar implements MarketCalendar {
   }
 }
 
-let productionCalendar: MarketCalendar = new WeekdayMarketCalendar();
+let productionCalendar: MarketCalendar = new MissingCalendar();
 let activeCalendar: MarketCalendar = productionCalendar;
+let calendarLoadedAt = 0;
 
 export function getMarketCalendar(): MarketCalendar {
   return activeCalendar;
@@ -184,6 +185,40 @@ export function approvalExpiresAt(
   const ttlExpiry = new Date(createdAt.getTime() + ttlMs);
   const close = calendar.sessionCloseOn(createdAt);
   return ttlExpiry.getTime() <= close.getTime() ? ttlExpiry : close;
+}
+
+export async function loadAlpacaCalendar(input: {
+  baseUrl: string;
+  headers: Record<string, string>;
+  now?: Date;
+  maxAgeMs?: number;
+}): Promise<MarketCalendar> {
+  const now = input.now ?? new Date();
+  if (
+    !(productionCalendar instanceof MissingCalendar) &&
+    now.getTime() - calendarLoadedAt < (input.maxAgeMs ?? 6 * 3600_000)
+  ) {
+    return productionCalendar;
+  }
+  if (!input.headers.Authorization && !input.headers["APCA-API-KEY-ID"]) {
+    setProductionMarketCalendar(new MissingCalendar());
+    return productionCalendar;
+  }
+  try {
+    const start = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
+    const end = new Date(now.getTime() + 14 * 86_400_000).toISOString().slice(0, 10);
+    const days = await fetchAlpacaCalendar(input.baseUrl, start, end, input.headers);
+    if (days.length === 0) {
+      setProductionMarketCalendar(new MissingCalendar());
+      return productionCalendar;
+    }
+    setProductionMarketCalendar(AlpacaMarketCalendar.fromDays(days));
+    calendarLoadedAt = now.getTime();
+    return productionCalendar;
+  } catch {
+    setProductionMarketCalendar(new MissingCalendar());
+    return productionCalendar;
+  }
 }
 
 export async function fetchAlpacaCalendar(
