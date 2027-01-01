@@ -221,10 +221,12 @@ def test_buying_power_capped_at_account_budget(
     assert mock_screen.call_args.args[3] == 7500.0
 
 
-def test_rebind_sell_limit_never_exceeds_approved_limit():
-    assert rebind_sell_limit(1.25, 1.40) == 1.25
-    with pytest.raises(MissingRiskInput, match="tolerance"):
+def test_rebind_sell_limit_never_goes_below_approved_limit():
+    assert rebind_sell_limit(1.25, 1.40) == 1.40
+    with pytest.raises(MissingRiskInput, match="worse than the approved limit"):
         rebind_sell_limit(1.25, 1.00)
+    with pytest.raises(MissingRiskInput, match="missing"):
+        rebind_sell_limit(None, 1.25)
 
 
 @pytest.mark.asyncio

@@ -142,9 +142,11 @@ def build_close_proposal(
     positions,
     limit_price: Optional[float] = None,
 ) -> OrderProposal:
-    qty = abs(position_qty(positions, symbol))
+    signed = position_qty(positions, symbol)
+    qty = abs(signed)
     if qty <= 0:
         raise ProposalError(f"position {symbol} is not held")
+    side = "buy" if signed < 0 else "sell"
     underlying = symbol
     strike = None
     expiry = ""
@@ -159,7 +161,7 @@ def build_close_proposal(
         intent_type="liquidate",
         symbol=symbol,
         underlying=underlying,
-        side="close",
+        side=side,
         qty=qty,
         strike=strike,
         expiry=expiry,

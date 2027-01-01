@@ -126,8 +126,8 @@ def _order_payload(
         "qty": str(qty),
         "filled_qty": str(qty),
         "side": side,
-        "type": "market",
-        "order_type": "market",
+        "type": "limit",
+        "order_type": "limit",
         "order_class": "simple",
         "time_in_force": "day",
         "status": status,
@@ -218,6 +218,13 @@ async def submit_order(
     symbol = str(body["symbol"])
     qty = float(body.get("qty") or 1)
     side = str(body.get("side") or "sell")
+    order_type = str(body.get("type") or body.get("order_type") or "")
+    if order_type.lower() != "limit":
+        raise HTTPException(status_code=422, detail="only limit orders are allowed")
+    if body.get("limit_price") in (None, ""):
+        raise HTTPException(status_code=422, detail="limit price is missing")
+    if side.lower() not in {"buy", "sell"}:
+        raise HTTPException(status_code=422, detail="side must be buy or sell")
     order_id = str(uuid.uuid4())
     payload = _order_payload(
         order_id=order_id,
@@ -233,6 +240,18 @@ async def submit_order(
     state.orders[order_id] = payload
     state.orders_by_client[client_order_id] = order_id
     if HOLD_FILLS:
+        return payload
+
+    held = state.positions.get(symbol)
+    held_qty = float(held["qty"]) if held else 0.0
+    closing = (side == "buy" and held_qty < 0) or (side == "sell" and held_qty > 0)
+    if closing:
+        remaining = held_qty + (qty if side == "buy" else -qty)
+        if abs(remaining) < 1e-9:
+            state.positions.pop(symbol, None)
+        else:
+            held["qty"] = remaining
+            held["side"] = "short" if remaining < 0 else "long"
         return payload
 
     contract = CONTRACT_BY_SYMBOL.get(symbol)
@@ -261,29 +280,6 @@ async def submit_order(
             "cost_basis": abs(signed_qty) * price,
             "market_value": signed_qty * price,
         }
-    return payload
-
-
-@app.delete("/v2/positions/{symbol}")
-async def close_position(
-    symbol: str,
-    apca_api_key_id: Optional[str] = Header(default=None, alias="APCA-API-KEY-ID"),
-    apca_api_secret_key: Optional[str] = Header(default=None, alias="APCA-API-SECRET-KEY"),
-) -> dict[str, Any]:
-    state = _creds(apca_api_key_id, apca_api_secret_key)
-    pos = state.positions.pop(symbol, None)
-    if pos is None:
-        raise HTTPException(status_code=404, detail="position not found")
-    order_id = str(uuid.uuid4())
-    client_order_id = f"close-{order_id[:8]}"
-    payload = _order_payload(
-        order_id=order_id,
-        client_order_id=client_order_id,
-        symbol=symbol,
-        qty=abs(float(pos["qty"])),
-        side="buy" if float(pos["qty"]) < 0 else "sell",
-    )
-    state.orders[order_id] = payload
     return payload
 
 

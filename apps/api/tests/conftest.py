@@ -155,6 +155,8 @@ def mock_db():
     mock_conn = AsyncMock()
     # Default: fetch returns empty list, execute returns status string
     mock_conn.fetch.return_value = []
+    mock_conn.fetchrow.return_value = {"budget": 10000}
+    mock_conn.fetchval.return_value = None
     mock_conn.execute.return_value = "INSERT 0 1"
 
     async def _override_get_db():

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Optional, Protocol, runtime_checkable
+from typing import Literal, Optional, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -36,8 +36,10 @@ class SubmitOrderRequest:
     qty: float
     side: str
     client_order_id: str
-    order_type: str = "market"
+    order_type: Literal["limit"]
+    limit_price: float
     time_in_force: str = "day"
+    position_effect: str = "open"
     extra: dict = field(default_factory=dict)
 
 
@@ -51,9 +53,6 @@ class BrokerAdapter(Protocol):
 
     def submit_order(self, request: SubmitOrderRequest) -> BrokerOrder:
         """Submit a new order. Must honor ``client_order_id`` idempotency."""
-
-    def close_position(self, symbol: str, client_order_id: str) -> BrokerOrder:
-        """Close an existing position."""
 
     def get_positions(self) -> list[BrokerPosition]:
         """Return current positions."""

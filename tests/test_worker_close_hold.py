@@ -9,7 +9,7 @@ from tests.phase0_helpers import NOW, valid_context, valid_put_intent
 def _liquidation(**overrides):
     return valid_put_intent(
         intent_type="liquidate",
-        side="close",
+        side="buy",
         symbol="AAPL250418P00200000",
         idempotency_key="liq-1",
         **overrides,
@@ -36,7 +36,6 @@ def test_worker_refuses_close_when_position_is_no_longer_held():
         now=NOW,
     )
     assert result.status == "rejected"
-    assert adapter.close_calls == 0
     assert adapter.submit_calls == 0
 
 
@@ -59,5 +58,7 @@ def test_worker_allows_close_when_position_is_still_held():
         now=NOW,
     )
     assert result.status == "submitted"
-    assert adapter.close_calls == 1
+    assert adapter.submit_calls == 1
+    assert adapter.submitted[0].order_type == "limit"
+    assert adapter.submitted[0].side == "buy"
     assert adapter.get_positions() == []

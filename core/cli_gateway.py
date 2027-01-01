@@ -142,6 +142,7 @@ def put_intent(
         earnings_date=earnings_date,
         paper=paper,
         live_opt_in=live_opt_in,
+        limit_price=1.25,
     )
 
 
@@ -175,6 +176,7 @@ def call_intent(
         earnings_date=earnings_date,
         paper=paper,
         live_opt_in=live_opt_in,
+        limit_price=1.25,
     )
 
 
@@ -193,7 +195,8 @@ def liquidation_intent(
         account_id=account_id,
         symbol=symbol,
         underlying=symbol,
-        side="close",
+        side="buy",
+        limit_price=1.25,
         qty=1,
         intent_type="liquidate",
         notional=0.0,

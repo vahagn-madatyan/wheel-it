@@ -27,6 +27,7 @@ from apps.api.services.trading import (
     intent_from_payload,
     load_gateway,
     persist_gateway,
+    reconcile_submitted_orders,
     refresh_intent_for_submit,
     user_trading_lock,
 )
@@ -66,10 +67,29 @@ async def reconcile_on_startup(pool: asyncpg.Pool) -> int:
             )
             await persist_gateway(conn, user_id, gateway)
             reconciled += len(results)
+            reconciled += await reconcile_submitted_orders(conn, user_id)
             logger.info(
                 "reconciled submitting orders",
                 extra={"user_id": user_id, "count": len(results)},
             )
+    return reconciled
+
+
+async def reconcile_open_ledger_orders(pool: asyncpg.Pool) -> int:
+    reconciled = 0
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT DISTINCT user_id
+            FROM order_ledger
+            WHERE status IN ('submitted', 'partially_filled', 'submitting')
+            """
+        )
+        for row in rows:
+            try:
+                reconciled += await reconcile_submitted_orders(conn, str(row["user_id"]))
+            except Exception as exc:
+                logger.warning("broker status reconcile failed: %s", exc)
     return reconciled
 
 
@@ -183,6 +203,7 @@ async def run_forever() -> None:
         while True:
             try:
                 await submit_approved(pool)
+                await reconcile_open_ledger_orders(pool)
             except Exception:
                 logger.exception("worker loop error")
             await asyncio.sleep(float(os.environ.get("WORKER_POLL_SECONDS", "1")))

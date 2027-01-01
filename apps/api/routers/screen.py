@@ -26,7 +26,6 @@ from apps.api.services.rate_limiter import RateLimiter, get_rate_limiter
 from apps.api.services.proposals import ProposalError, build_opening_proposal
 from apps.api.services.task_store import TaskStatus
 from apps.api.services.trading import MissingRiskInput, account_budget
-from config.risk import DEFAULT_RISK_CONFIG
 
 from screener.config_loader import ScreenerConfig, load_preset
 from screener.put_screener import screen_puts
@@ -49,13 +48,9 @@ async def _capped_buying_power(trade_client, db, user_id: str, requested: float)
         raise MissingRiskInput("account buying power is missing; fail closed")
     real_budget = float(buying_power)
     account_id = str(getattr(account, "id", "") or "")
-    if account_id:
-        try:
-            real_budget = min(real_budget, await account_budget(db, user_id, account_id))
-        except MissingRiskInput:
-            real_budget = min(real_budget, DEFAULT_RISK_CONFIG.default_budget)
-    else:
-        real_budget = min(real_budget, DEFAULT_RISK_CONFIG.default_budget)
+    if not account_id:
+        raise MissingRiskInput("account id is missing; fail closed")
+    real_budget = min(real_budget, await account_budget(db, user_id, account_id))
     return min(float(requested), real_budget)
 
 

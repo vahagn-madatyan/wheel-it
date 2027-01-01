@@ -26,6 +26,7 @@ class OrderIntent:
     earnings_date: Optional[date] = None
     paper: bool = True
     live_opt_in: bool = False
+    limit_price: Optional[float] = None
 
 
 @dataclass

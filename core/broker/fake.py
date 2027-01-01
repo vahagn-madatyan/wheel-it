@@ -38,6 +38,14 @@ class FakeBrokerAdapter:
         ]
 
     def submit_order(self, request: SubmitOrderRequest) -> BrokerOrder:
+        if str(request.order_type).lower() != "limit":
+            raise ValueError("only limit orders are allowed")
+        if request.limit_price is None or float(request.limit_price) <= 0:
+            raise ValueError("limit price is missing; fail closed")
+        if str(request.side).lower() not in {"buy", "sell"}:
+            raise ValueError(f"unknown order side: {request.side}")
+        if str(request.position_effect).lower() not in {"open", "close"}:
+            raise ValueError(f"unknown position effect: {request.position_effect}")
         existing = self._orders.get(request.client_order_id)
         if existing is not None:
             return existing
@@ -53,25 +61,10 @@ class FakeBrokerAdapter:
             submitted_at=datetime.now(timezone.utc),
         )
         self._orders[request.client_order_id] = order
-        return order
-
-    def close_position(self, symbol: str, client_order_id: str) -> BrokerOrder:
-        existing = self._orders.get(client_order_id)
-        if existing is not None:
-            return existing
-        self.close_calls += 1
-        self.closed.append((symbol, client_order_id))
-        order = BrokerOrder(
-            client_order_id=client_order_id,
-            broker_order_id=f"fake-close-{self.close_calls}",
-            symbol=symbol,
-            qty=0,
-            side="close",
-            status="accepted",
-            submitted_at=datetime.now(timezone.utc),
-        )
-        self._orders[client_order_id] = order
-        self._positions = [p for p in self._positions if p.symbol != symbol]
+        if request.position_effect == "close":
+            self.close_calls += 1
+            self.closed.append((request.symbol, request.client_order_id))
+            self._positions = [p for p in self._positions if p.symbol != request.symbol]
         return order
 
     def get_positions(self) -> list[BrokerPosition]:

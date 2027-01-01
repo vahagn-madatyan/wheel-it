@@ -30,6 +30,7 @@ from apps.api.services.trading import (
     intent_idempotency_key_from_payload,
     load_gateway,
     parse_contract,
+    LedgerConflict,
     persist_gateway,
     simulate_assignment,
 )
@@ -134,6 +135,8 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
             raise ProposalError(f"unsupported intent_type: {intent_type}")
     except (ProposalError, MissingRiskInput, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    if limit_price is None or float(limit_price) <= 0:
+        raise HTTPException(status_code=409, detail="limit price is missing; fail closed")
 
     context.now = datetime.now(timezone.utc)
     if intent_type in CLOSE_INTENTS:
@@ -174,6 +177,7 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
         earnings_date=earnings_date,
         paper=True,
         live_opt_in=False,
+        limit_price=limit_price,
     )
     try:
         async with user_trading_lock(db, user_id):
@@ -196,6 +200,8 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
                 raise HTTPException(status_code=403, detail=str(exc)) from exc
             await persist_gateway(db, user_id, gateway, intent)
     except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LedgerConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result.status == "rejected":
         raise HTTPException(
@@ -344,16 +350,20 @@ async def approve_order(
     db=Depends(get_db),
 ):
     api_key, secret_key, _ = await retrieve_alpaca_keys(user_id, db)
-    gateway = await load_gateway(db, user_id, api_key, secret_key)
     try:
-        approval = gateway.approvals.approve(approval_id, user_id=user_id)
-    except ApprovalError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    entry = gateway.ledger.get(user_id, approval.client_order_id)
-    if entry is None:
-        raise HTTPException(status_code=404, detail="ledger entry missing")
-    gateway.ledger.mark_status(user_id, approval.client_order_id, "approved")
-    await persist_gateway(db, user_id, gateway)
+        async with user_trading_lock(db, user_id):
+            gateway = await load_gateway(db, user_id, api_key, secret_key)
+            try:
+                approval = gateway.approvals.approve(approval_id, user_id=user_id)
+            except ApprovalError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            entry = gateway.ledger.get(user_id, approval.client_order_id)
+            if entry is None:
+                raise HTTPException(status_code=404, detail="ledger entry missing")
+            gateway.ledger.mark_status(user_id, approval.client_order_id, "approved")
+            await persist_gateway(db, user_id, gateway)
+    except LedgerConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "status": "approved",
         "approval_id": approval_id,
@@ -369,13 +379,17 @@ async def reject_order(
     db=Depends(get_db),
 ):
     api_key, secret_key, _ = await retrieve_alpaca_keys(user_id, db)
-    gateway = await load_gateway(db, user_id, api_key, secret_key)
     try:
-        approval = gateway.approvals.reject(approval_id, user_id=user_id)
-    except ApprovalError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-    gateway.ledger.mark_status(user_id, approval.client_order_id, "rejected")
-    await persist_gateway(db, user_id, gateway)
+        async with user_trading_lock(db, user_id):
+            gateway = await load_gateway(db, user_id, api_key, secret_key)
+            try:
+                approval = gateway.approvals.reject(approval_id, user_id=user_id)
+            except ApprovalError as exc:
+                raise HTTPException(status_code=404, detail=str(exc)) from exc
+            gateway.ledger.mark_status(user_id, approval.client_order_id, "rejected")
+            await persist_gateway(db, user_id, gateway)
+    except LedgerConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"status": "rejected", "approval_id": approval_id}
 
 

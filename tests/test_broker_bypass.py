@@ -111,6 +111,36 @@ def test_private_submit_is_not_called_outside_gateway():
     )
 
 
+def test_app_code_never_uses_market_orders_or_close_position():
+    forbidden_names = {"MarketOrderRequest", "close_position", "close_all_positions"}
+    offenders = []
+    for path in _iter_python_files():
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and node.id in forbidden_names:
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.id}")
+            if isinstance(node, ast.Attribute) and node.attr in {
+                "close_position",
+                "close_all_positions",
+            }:
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.attr}")
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in {
+                "close_position",
+                "close_all_positions",
+            }:
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:{node.name}")
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "order_type"
+                and isinstance(node.value, ast.Constant)
+                and node.value.value == "market"
+            ):
+                offenders.append(f"{path.relative_to(ROOT)}:{node.lineno}:market")
+    assert offenders == [], "market orders or close_position leaked into app code:\n" + "\n".join(
+        offenders
+    )
+
+
 def test_stdlib_logging_is_not_shadowed():
     import logging
 

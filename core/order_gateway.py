@@ -283,19 +283,23 @@ class OrderGateway:
         # crash cannot cause a blind resubmit on restart.
         self.ledger.mark_status(intent.user_id, intent.idempotency_key, "submitting")
 
-        if intent.intent_type in {"liquidate", "close_position"}:
-            broker_order = self.adapter.close_position(
-                intent.symbol, intent.idempotency_key
+        if intent.limit_price is None or float(intent.limit_price) <= 0:
+            raise OrderGatewayError("limit price is missing; fail closed")
+        if intent.side not in {"buy", "sell"}:
+            raise OrderGatewayError(f"unsupported order side: {intent.side}")
+        broker_order = self.adapter.submit_order(
+            SubmitOrderRequest(
+                symbol=intent.symbol,
+                qty=intent.qty,
+                side=intent.side,
+                client_order_id=intent.idempotency_key,
+                order_type="limit",
+                limit_price=float(intent.limit_price),
+                position_effect=(
+                    "close" if intent.intent_type in CLOSING_INTENTS else "open"
+                ),
             )
-        else:
-            broker_order = self.adapter.submit_order(
-                SubmitOrderRequest(
-                    symbol=intent.symbol,
-                    qty=intent.qty,
-                    side=intent.side,
-                    client_order_id=intent.idempotency_key,
-                )
-            )
+        )
         self.ledger.mark_submitted(
             intent.user_id,
             intent.idempotency_key,
@@ -374,6 +378,8 @@ class OrderGateway:
         reasons: list[str] = []
         if intent.qty <= 0:
             reasons.append("quantity must be positive")
+        if intent.limit_price is None or float(intent.limit_price) <= 0:
+            reasons.append("limit price is missing; fail closed")
 
         if intent.intent_type in OPENING_INTENTS:
             reasons.extend(self._opening_shape_reasons(intent))
@@ -413,11 +419,21 @@ class OrderGateway:
         return reasons
 
     def _closing_shape_reasons(self, intent: OrderIntent) -> list[str]:
-        held = self._held_qty(intent.symbol)
-        if held <= 0:
-            return [
-                f"{intent.intent_type} requires an open position in {intent.symbol}"
-            ]
+        signed = self._signed_qty(intent.symbol)
+        if intent.side == "buy":
+            if signed >= 0:
+                return [
+                    f"{intent.intent_type} buy-to-close requires a short position in {intent.symbol}"
+                ]
+            held = abs(signed)
+        elif intent.side == "sell":
+            if signed <= 0:
+                return [
+                    f"{intent.intent_type} sell-to-close requires a long position in {intent.symbol}"
+                ]
+            held = signed
+        else:
+            return [f"{intent.intent_type} close side must be buy or sell"]
         if intent.qty > held:
             return [
                 f"{intent.intent_type} qty {intent.qty} exceeds held qty {held:g}"
@@ -427,11 +443,11 @@ class OrderGateway:
     def _positions(self):
         return list(self.adapter.get_positions())
 
-    def _held_qty(self, symbol: str) -> float:
+    def _signed_qty(self, symbol: str) -> float:
         held = 0.0
         for pos in self._positions():
             if pos.symbol == symbol:
-                held += abs(float(pos.qty))
+                held += float(pos.qty)
         return held
 
     def _long_shares(self, underlying: str) -> float:

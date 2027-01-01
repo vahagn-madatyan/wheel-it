@@ -99,7 +99,6 @@ export default function CallScreenerPage() {
   /* Form inputs */
   const [preset, setPreset] = useState('moderate');
   const [symbol, setSymbol] = useState('');
-  const [costBasis, setCostBasis] = useState('');
 
   /* Screening state */
   const [loading, setLoading] = useState(false);
@@ -193,12 +192,6 @@ export default function CallScreenerPage() {
       return;
     }
 
-    const cb = parseFloat(costBasis);
-    if (!cb || cb <= 0) {
-      setError('Cost basis must be greater than 0');
-      return;
-    }
-
     setLoading(true);
 
     try {
@@ -207,7 +200,6 @@ export default function CallScreenerPage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbol: trimmedSymbol,
-          cost_basis: cb,
           preset,
         }),
       });
@@ -332,31 +324,6 @@ export default function CallScreenerPage() {
           />
           <p className="mt-1 text-xs text-gray-500">
             Ticker symbol of the stock you hold
-          </p>
-        </div>
-
-        {/* Cost Basis */}
-        <div>
-          <label
-            htmlFor="cost-basis"
-            className="block text-sm font-medium text-gray-700 mb-1"
-          >
-            Cost Basis
-          </label>
-          <input
-            id="cost-basis"
-            type="number"
-            step="0.01"
-            min="0.01"
-            value={costBasis}
-            onChange={(e) => setCostBasis(e.target.value)}
-            placeholder="175.00"
-            required
-            disabled={loading}
-            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 text-gray-900"
-          />
-          <p className="mt-1 text-xs text-gray-500">
-            Average entry price per share
           </p>
         </div>
 

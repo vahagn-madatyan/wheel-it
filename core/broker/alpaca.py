@@ -1,7 +1,7 @@
 """Alpaca broker adapter.
 
 This is the only production module allowed to call Alpaca order APIs
-(``submit_order``, ``close_position``, ``close_all_positions``).
+(``submit_order``).
 Live trading requires an explicit per-account opt-in; paper is the default.
 """
 
@@ -12,7 +12,7 @@ from typing import Optional
 
 from alpaca.trading.client import TradingClient
 from alpaca.trading.enums import OrderSide, TimeInForce
-from alpaca.trading.requests import MarketOrderRequest
+from alpaca.trading.requests import LimitOrderRequest
 
 from core.broker.base import BrokerOrder, BrokerPosition, SubmitOrderRequest
 from core.broker.endpoints import assert_not_live_url, trading_base_url
@@ -25,6 +25,18 @@ class LiveTradingDisabled(RuntimeError):
 
 class UnknownOrderSide(ValueError):
     """Raised when an order side is not exactly buy or sell."""
+
+
+class UnknownOrderType(ValueError):
+    """Raised when an order is not a limit order."""
+
+
+class UnknownPositionEffect(ValueError):
+    """Raised when a position effect is not open or close."""
+
+
+ALLOWED_SIDES = frozenset({"buy", "sell"})
+ALLOWED_POSITION_EFFECTS = frozenset({"open", "close"})
 
 
 def _alpaca_side(side: str) -> OrderSide:
@@ -77,13 +89,24 @@ class AlpacaBrokerAdapter:
         return self._paper
 
     def submit_order(self, request: SubmitOrderRequest) -> BrokerOrder:
+        if str(request.order_type).lower() != "limit":
+            raise UnknownOrderType(f"only limit orders are allowed, got {request.order_type!r}")
+        if request.limit_price is None or float(request.limit_price) <= 0:
+            raise UnknownOrderType("limit price is missing; fail closed")
+        if str(request.side).lower() not in ALLOWED_SIDES:
+            raise UnknownOrderSide(f"unknown order side: {request.side}")
+        if str(request.position_effect).lower() not in ALLOWED_POSITION_EFFECTS:
+            raise UnknownPositionEffect(
+                f"unknown position effect: {request.position_effect}"
+            )
         side = _alpaca_side(request.side)
-        req = MarketOrderRequest(
+        req = LimitOrderRequest(
             symbol=request.symbol,
             qty=request.qty,
             side=side,
             time_in_force=TimeInForce.DAY,
             client_order_id=request.client_order_id,
+            limit_price=float(request.limit_price),
         )
         submitted = self._trade_client.submit_order(req)
         return BrokerOrder(
@@ -93,18 +116,6 @@ class AlpacaBrokerAdapter:
             qty=float(request.qty),
             side=request.side,
             status=str(getattr(submitted, "status", "submitted")),
-            submitted_at=datetime.now(timezone.utc),
-        )
-
-    def close_position(self, symbol: str, client_order_id: str) -> BrokerOrder:
-        closed = self._trade_client.close_position(symbol)
-        return BrokerOrder(
-            client_order_id=client_order_id,
-            broker_order_id=str(getattr(closed, "id", "")),
-            symbol=symbol,
-            qty=float(getattr(closed, "qty", 0) or 0),
-            side="close",
-            status=str(getattr(closed, "status", "submitted")),
             submitted_at=datetime.now(timezone.utc),
         )
 

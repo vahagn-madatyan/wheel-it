@@ -268,8 +268,8 @@ def test_close_of_unheld_position_rejected_at_request_and_submit():
     intent = _liquidation()
     requested = gateway.request_order(intent, valid_context(), now=NOW)
     assert requested.status == "rejected"
-    assert any("open position" in reason for reason in requested.reasons or [])
-    assert adapter.close_calls == 0
+    assert any("short position" in reason for reason in requested.reasons or [])
+    assert adapter.submit_calls == 0
 
     adapter.set_positions(
         [BrokerPosition(symbol=intent.symbol, qty=-1, asset_class="us_option")]
@@ -289,8 +289,8 @@ def test_close_of_unheld_position_rejected_at_request_and_submit():
         now=NOW,
     )
     assert submitted.status == "rejected"
-    assert any("open position" in reason for reason in submitted.reasons or [])
-    assert adapter.close_calls == 0
+    assert any("short position" in reason for reason in submitted.reasons or [])
+    assert adapter.submit_calls == 0
 
 
 def test_position_closed_between_approve_and_submit_is_refused():
@@ -312,7 +312,7 @@ def test_position_closed_between_approve_and_submit_is_refused():
         now=NOW,
     )
     assert result.status == "rejected"
-    assert adapter.close_calls == 0
+    assert adapter.submit_calls == 0
     assert gateway.ledger.get("user-a", intent.idempotency_key).status == "approved"
 
 
@@ -328,6 +328,8 @@ def test_unknown_side_raises_and_does_not_buy():
                 qty=1,
                 side="close",
                 client_order_id="bad-side",
+                order_type="limit",
+                limit_price=1.25,
             )
         )
     trade_client.submit_order.assert_not_called()
@@ -343,7 +345,7 @@ def test_liquidation_refused_at_request_when_kill_switch_tripped():
     result = gateway.request_order(intent, valid_context(), now=NOW)
     assert result.status == "rejected"
     assert any("kill switch" in reason.lower() for reason in result.reasons or [])
-    assert adapter.close_calls == 0
+    assert adapter.submit_calls == 0
     assert gateway.ledger.get("user-a", intent.idempotency_key) is None
 
 

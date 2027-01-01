@@ -103,48 +103,112 @@ async def load_gateway(db, user_id: str, api_key: str, secret_key: str) -> Order
     )
 
 
+ALLOWED_LEDGER_TRANSITIONS = {
+    "pending_approval": {"approved", "rejected", "expired"},
+    "approved": {"submitting", "rejected", "expired"},
+    "submitting": {"submitted", "filled", "rejected", "canceled", "cancelled"},
+    "submitted": {"filled", "canceled", "cancelled", "rejected", "expired", "partially_filled"},
+    "partially_filled": {"filled", "canceled", "cancelled", "expired"},
+}
+
+
+class LedgerConflict(RuntimeError):
+    """Raised when a guarded ledger transition matches no row."""
+
+
 async def persist_gateway(db, user_id: str, gateway: OrderGateway, intent: Optional[OrderIntent] = None) -> None:
     await ensure_profile(db, user_id)
     for entry in gateway.ledger.list_for_user(user_id):
         payload = entry.intent_payload
         if intent and intent.idempotency_key == entry.client_order_id:
-            previous = payload if isinstance(payload, dict) else {}
             payload = _intent_to_payload(intent)
             if payload.get("limit_price") is None:
-                payload["limit_price"] = previous.get("limit_price")
+                raise MissingRiskInput("limit price is missing; fail closed")
             entry.intent_payload = payload
-        await db.execute(
+        current = await db.fetchval(
             """
-            INSERT INTO order_ledger (
-                user_id, account_id, client_order_id, symbol, intent_type, qty,
-                notional, status, broker_order_id, approval_id, reject_reasons,
-                intent_payload, created_at, submitted_at
-            ) VALUES (
-                $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14
-            )
-            ON CONFLICT (user_id, client_order_id) DO UPDATE SET
-                status = EXCLUDED.status,
-                broker_order_id = EXCLUDED.broker_order_id,
-                approval_id = EXCLUDED.approval_id,
-                reject_reasons = EXCLUDED.reject_reasons,
-                intent_payload = COALESCE(EXCLUDED.intent_payload, order_ledger.intent_payload),
-                submitted_at = EXCLUDED.submitted_at
+            SELECT status FROM order_ledger
+            WHERE user_id = $1 AND client_order_id = $2
             """,
             uuid.UUID(user_id),
-            entry.account_id,
             entry.client_order_id,
-            entry.symbol,
-            entry.intent_type,
-            entry.qty,
-            entry.notional,
+        )
+        if current is None:
+            await db.execute(
+                """
+                INSERT INTO order_ledger (
+                    user_id, account_id, client_order_id, symbol, intent_type, qty,
+                    notional, status, broker_order_id, approval_id, reject_reasons,
+                    intent_payload, created_at, submitted_at
+                ) VALUES (
+                    $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12::jsonb,$13,$14
+                )
+                """,
+                uuid.UUID(user_id),
+                entry.account_id,
+                entry.client_order_id,
+                entry.symbol,
+                entry.intent_type,
+                entry.qty,
+                entry.notional,
+                entry.status,
+                entry.broker_order_id,
+                uuid.UUID(entry.approval_id) if entry.approval_id else None,
+                json.dumps(entry.reject_reasons),
+                json.dumps(payload) if payload else None,
+                entry.created_at,
+                entry.submitted_at,
+            )
+            continue
+        if current == entry.status:
+            await db.execute(
+                """
+                UPDATE order_ledger SET
+                    broker_order_id = COALESCE($3, broker_order_id),
+                    approval_id = COALESCE($4, approval_id),
+                    reject_reasons = $5::jsonb,
+                    intent_payload = COALESCE($6::jsonb, intent_payload),
+                    submitted_at = COALESCE($7, submitted_at)
+                WHERE user_id = $1 AND client_order_id = $2 AND status = $8
+                """,
+                uuid.UUID(user_id),
+                entry.client_order_id,
+                entry.broker_order_id,
+                uuid.UUID(entry.approval_id) if entry.approval_id else None,
+                json.dumps(entry.reject_reasons),
+                json.dumps(payload) if payload else None,
+                entry.submitted_at,
+                current,
+            )
+            continue
+        allowed = ALLOWED_LEDGER_TRANSITIONS.get(str(current), set())
+        if entry.status not in allowed:
+            raise LedgerConflict(
+                f"refusing ledger transition {current} -> {entry.status}"
+            )
+        result = await db.execute(
+            """
+            UPDATE order_ledger SET
+                status = $3,
+                broker_order_id = COALESCE($4, broker_order_id),
+                approval_id = COALESCE($5, approval_id),
+                reject_reasons = $6::jsonb,
+                intent_payload = COALESCE($7::jsonb, intent_payload),
+                submitted_at = COALESCE($8, submitted_at)
+            WHERE user_id = $1 AND client_order_id = $2 AND status = $9
+            """,
+            uuid.UUID(user_id),
+            entry.client_order_id,
             entry.status,
             entry.broker_order_id,
             uuid.UUID(entry.approval_id) if entry.approval_id else None,
             json.dumps(entry.reject_reasons),
             json.dumps(payload) if payload else None,
-            entry.created_at,
             entry.submitted_at,
+            current,
         )
+        if result == "UPDATE 0":
+            raise LedgerConflict("ledger status changed; refusing stale write")
 
     for approval in gateway.approvals.list_for_user(user_id):
         await db.execute(
@@ -206,7 +270,7 @@ def _intent_to_payload(intent: OrderIntent, *, expiry: str = "") -> dict[str, An
         "earnings_date": intent.earnings_date.isoformat() if intent.earnings_date else None,
         "paper": intent.paper,
         "live_opt_in": intent.live_opt_in,
-        "limit_price": getattr(intent, "limit_price", None),
+        "limit_price": intent.limit_price,
     }
 
 
@@ -229,6 +293,11 @@ def intent_from_payload(payload: dict[str, Any]) -> OrderIntent:
         earnings_date=date.fromisoformat(earnings) if earnings else None,
         paper=bool(payload.get("paper", True)),
         live_opt_in=bool(payload.get("live_opt_in", False)),
+        limit_price=(
+            None
+            if payload.get("limit_price") in (None, "")
+            else float(payload["limit_price"])
+        ),
     )
 
 
@@ -373,17 +442,40 @@ def broker_order_exposure_row(order) -> dict[str, Any]:
     }
 
 
+DAILY_NOTIONAL_EXCLUDED = frozenset(
+    {"rejected", "canceled", "cancelled", "expired", "failed"}
+)
+
+
 async def ledger_daily_notional(
     db, user_id: str, exclude_client_order_id: Optional[str] = None
 ) -> float:
-    rows = await ledger_exposure_rows(db, user_id, exclude_client_order_id)
+    fetch = getattr(db, "fetch", None)
+    if not callable(fetch):
+        raise MissingRiskInput("order ledger is unavailable; fail closed")
+    try:
+        rows = await db.fetch(
+            """
+            SELECT client_order_id, notional, status, created_at
+            FROM order_ledger
+            WHERE user_id = $1
+              AND ($2::text IS NULL OR client_order_id <> $2)
+            """,
+            uuid.UUID(user_id),
+            exclude_client_order_id,
+        )
+    except Exception as exc:
+        raise MissingRiskInput("order ledger is unavailable; fail closed") from exc
     total = 0.0
     today = datetime.now(timezone.utc).date()
-    for row in rows:
+    for row in rows or []:
+        status = normalize_order_status(_row_get(row, "status"))
+        if status in DAILY_NOTIONAL_EXCLUDED:
+            continue
         created = _row_get(row, "created_at")
         if created is not None:
-            created_date = created.date() if hasattr(created, "date") else created
-            if created_date != today and str(created)[:10] != str(today):
+            created_date = created.date() if hasattr(created, "date") else None
+            if created_date is not None and created_date != today:
                 continue
         total += float(_row_get(row, "notional") or 0)
     return total
@@ -460,7 +552,9 @@ async def broker_context(
     )
     account = trade.get_account()
     positions = trade.get_all_positions()
-    account_id = str(account.id)
+    account_id = str(getattr(account, "id", "") or "")
+    if not account_id:
+        raise MissingRiskInput("account id is missing; fail closed")
     equity = getattr(account, "equity", None)
     last_equity = getattr(account, "last_equity", None)
     daily_pnl = _require_number(equity, "equity") - _require_number(last_equity, "last_equity")
@@ -514,7 +608,9 @@ async def _advisory_lock(db, user_id: str) -> None:
         return
     if not db.__class__.__module__.startswith("asyncpg"):
         return
-    await db.execute("SELECT pg_advisory_xact_lock(hashtext($1))", str(user_id))
+    await db.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", str(user_id)
+    )
 
 
 async def ledger_exposure_rows(
@@ -653,15 +749,20 @@ async def apply_reserved_exposure(
     ledger_rows = reconcile_ledger_rows_with_broker(trade_client, ledger_rows)
     open_orders = fetch_broker_open_orders(trade_client)
     rows = union_exposure_rows(ledger_rows, open_orders)
-    used = 0.0
-    today = datetime.now(timezone.utc).date()
-    for row in rows:
-        created = _row_get(row, "created_at")
-        if created is not None:
-            created_date = created.date() if hasattr(created, "date") else None
-            if created_date is not None and created_date != today:
-                continue
-        used += float(_row_get(row, "notional") or 0)
+    used = await ledger_daily_notional(
+        db, user_id, exclude_client_order_id=exclude_client_order_id
+    )
+    ledger_ids = {
+        str(_row_get(row, "client_order_id") or "")
+        for row in ledger_rows
+        if _row_get(row, "client_order_id")
+    }
+    for order in open_orders:
+        row = broker_order_exposure_row(order)
+        client_order_id = str(row.get("client_order_id") or "")
+        if client_order_id and client_order_id in ledger_ids:
+            continue
+        used += float(row.get("notional") or 0)
     budget = await account_budget(db, user_id, account_id)
     context.contracts_on_symbol = reserved_contracts_on_symbol(
         positions, rows, underlying
@@ -672,19 +773,32 @@ async def apply_reserved_exposure(
     return context
 
 
-def rebind_sell_limit(
-    approved_limit: Optional[float], fresh_mid: Optional[float]
+def rebind_limit(
+    approved_limit: Optional[float],
+    fresh_mid: Optional[float],
+    side: str = "sell",
 ) -> float:
     if fresh_mid is None:
         raise MissingRiskInput("fresh mid price is missing; fail closed")
     if approved_limit is None:
-        return float(fresh_mid)
+        raise MissingRiskInput("approved limit price is missing; fail closed")
     approved = float(approved_limit)
     fresh = float(fresh_mid)
-    if fresh < approved * (1.0 - LIMIT_TOLERANCE):
-        raise MissingRiskInput("fresh mid moved beyond limit tolerance; fail closed")
-    # A sell limit may not be raised above the approved limit.
-    return min(fresh, approved)
+    if side == "buy":
+        if fresh > approved * (1.0 + LIMIT_TOLERANCE):
+            raise MissingRiskInput("fresh mid moved beyond limit tolerance; fail closed")
+        if fresh > approved:
+            raise MissingRiskInput("rebound limit would be worse than the approved limit")
+        return fresh
+    if fresh < approved * (1.0 - LIMIT_TOLERANCE) or fresh < approved:
+        raise MissingRiskInput("rebound limit would be worse than the approved limit")
+    return fresh
+
+
+def rebind_sell_limit(
+    approved_limit: Optional[float], fresh_mid: Optional[float]
+) -> float:
+    return rebind_limit(approved_limit, fresh_mid, side="sell")
 
 
 async def refresh_intent_for_submit(
@@ -707,9 +821,10 @@ async def refresh_intent_for_submit(
         quote_timestamp, fresh_mid = fetch_stock_quote(stock_client, intent.symbol)
         delta = intent.delta
     earnings = await lookup_earnings_date_safe(user_id, intent.underlying, db)
-    limit_price = rebind_sell_limit(
+    limit_price = rebind_limit(
         None if approved_limit in (None, "") else float(approved_limit),
         fresh_mid,
+        side=intent.side,
     )
     refreshed = OrderIntent(
         user_id=intent.user_id,
@@ -727,8 +842,60 @@ async def refresh_intent_for_submit(
         earnings_date=earnings,
         paper=intent.paper,
         live_opt_in=intent.live_opt_in,
+        limit_price=limit_price,
     )
     return refreshed, limit_price
+
+
+BROKER_TO_LEDGER = {
+    "filled": "filled",
+    "canceled": "canceled",
+    "cancelled": "canceled",
+    "rejected": "rejected",
+    "expired": "expired",
+    "partially_filled": "partially_filled",
+}
+
+
+async def reconcile_submitted_orders(db, user_id: str) -> int:
+    api_key, secret_key, is_paper = await retrieve_alpaca_keys(user_id, db)
+    if not is_paper:
+        raise MissingRiskInput("live reconcile refused")
+    trade, _option, _stock = create_alpaca_clients(api_key, secret_key, is_paper=True)
+    rows = await db.fetch(
+        """
+        SELECT client_order_id, status
+        FROM order_ledger
+        WHERE user_id = $1
+          AND status IN ('submitted', 'partially_filled', 'submitting')
+        """,
+        uuid.UUID(user_id),
+    )
+    updated = 0
+    async with user_trading_lock(db, user_id):
+        for row in rows or []:
+            order = trade.get_order_by_client_id(row["client_order_id"])
+            if order is None:
+                continue
+            mapped = BROKER_TO_LEDGER.get(
+                normalize_order_status(getattr(order, "status", ""))
+            )
+            if not mapped or mapped == row["status"]:
+                continue
+            result = await db.execute(
+                """
+                UPDATE order_ledger
+                SET status = $3
+                WHERE user_id = $1 AND client_order_id = $2 AND status = $4
+                """,
+                uuid.UUID(user_id),
+                row["client_order_id"],
+                mapped,
+                row["status"],
+            )
+            if result != "UPDATE 0":
+                updated += 1
+    return updated
 
 
 async def lookup_earnings_date_safe(user_id: str, symbol: str, db):
