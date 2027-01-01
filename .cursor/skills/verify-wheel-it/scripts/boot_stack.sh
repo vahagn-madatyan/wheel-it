@@ -53,6 +53,7 @@ sql = Path("apps/api/migrations/000_local_standin.sql").read_text()
 async def main():
     conn = await asyncpg.connect(os.environ["DATABASE_URL"])
     await conn.execute(sql)
+    await conn.execute("ALTER TABLE order_ledger ADD COLUMN IF NOT EXISTS filled_at timestamptz")
     await conn.close()
 asyncio.run(main())
 PY

@@ -131,6 +131,7 @@ async def test_daily_notional_counts_todays_fill():
                     "notional": 4500,
                     "status": "filled",
                     "created_at": datetime.now(timezone.utc),
+                    "filled_at": datetime.now(timezone.utc),
                 }
             ]
 

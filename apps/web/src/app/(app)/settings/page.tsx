@@ -59,8 +59,13 @@ export default function SettingsPage() {
       .then(async (res) => {
         if (!res.ok) return;
         const data = await res.json();
-        setBudget(String(data.budget ?? data.default_budget ?? 10000));
-        setBudgetConfigured(Boolean(data.configured));
+        if (data.confirmed) {
+          setBudget(String(data.budget));
+          setBudgetConfigured(true);
+        } else {
+          setBudget(String(data.suggested_budget ?? 10000));
+          setBudgetConfigured(false);
+        }
       })
       .catch(() => undefined);
   }, []);

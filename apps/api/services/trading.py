@@ -472,6 +472,33 @@ def broker_order_exposure_row(order) -> dict[str, Any]:
 DAILY_NOTIONAL_EXCLUDED = frozenset(
     {"rejected", "canceled", "cancelled", "expired", "failed"}
 )
+NON_TERMINAL_NOTIONAL_STATES = frozenset(
+    {
+        "pending_approval",
+        "approved",
+        "submitting",
+        "submitted",
+        "working",
+        "partially_filled",
+    }
+)
+
+
+def opening_order_counts_toward_daily_notional(row, today) -> bool:
+    """Count an opening order once if it is live, created today, or filled today."""
+    status = normalize_order_status(_row_get(row, "status"))
+    if status in DAILY_NOTIONAL_EXCLUDED:
+        return False
+    if status in NON_TERMINAL_NOTIONAL_STATES or status not in {"filled"}:
+        if status != "filled":
+            return True
+    created = _row_get(row, "created_at")
+    if created is not None and ny_trade_date(created) == today:
+        return True
+    filled_at = _row_get(row, "filled_at")
+    if filled_at is None:
+        raise MissingRiskInput("fill timestamp is missing; fail closed")
+    return ny_trade_date(filled_at) == today
 
 
 async def ledger_daily_notional(
@@ -483,7 +510,7 @@ async def ledger_daily_notional(
     try:
         rows = await db.fetch(
             """
-            SELECT client_order_id, notional, status, created_at
+            SELECT client_order_id, notional, status, created_at, filled_at
             FROM order_ledger
             WHERE user_id = $1
               AND ($2::text IS NULL OR client_order_id <> $2)
@@ -495,13 +522,15 @@ async def ledger_daily_notional(
         raise MissingRiskInput("order ledger is unavailable; fail closed") from exc
     total = 0.0
     today = ny_trade_date()
+    seen = set()
     for row in rows or []:
-        status = normalize_order_status(_row_get(row, "status"))
-        if status in DAILY_NOTIONAL_EXCLUDED:
+        client_order_id = str(_row_get(row, "client_order_id") or "")
+        if client_order_id and client_order_id in seen:
             continue
-        created = _row_get(row, "created_at")
-        if created is not None and ny_trade_date(created) != today:
+        if not opening_order_counts_toward_daily_notional(row, today):
             continue
+        if client_order_id:
+            seen.add(client_order_id)
         total += float(_row_get(row, "notional") or 0)
     return total
 
@@ -905,7 +934,8 @@ async def reconcile_submitted_orders(db, user_id: str) -> int:
             result = await db.execute(
                 """
                 UPDATE order_ledger
-                SET status = $3
+                SET status = $3,
+                    filled_at = CASE WHEN $3 = 'filled' THEN COALESCE(filled_at, now()) ELSE filled_at END
                 WHERE user_id = $1 AND client_order_id = $2 AND status = $4
                 """,
                 uuid.UUID(user_id),

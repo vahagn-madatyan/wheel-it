@@ -58,12 +58,14 @@ async def test_daily_notional_uses_ny_trade_date_at_0100_utc(monkeypatch):
                     "notional": 4500,
                     "status": "filled",
                     "created_at": datetime(2027, 1, 1, 22, 0, tzinfo=timezone.utc),
+                    "filled_at": datetime(2027, 1, 1, 22, 0, tzinfo=timezone.utc),
                 },
                 {
                     "client_order_id": "next-utc-day-same-ny-day",
                     "notional": 1000,
                     "status": "filled",
                     "created_at": datetime(2027, 1, 2, 0, 30, tzinfo=timezone.utc),
+                    "filled_at": datetime(2027, 1, 2, 0, 30, tzinfo=timezone.utc),
                 },
             ]
 
@@ -87,12 +89,14 @@ async def test_daily_notional_across_dst_boundary(monkeypatch):
                     "notional": 4500,
                     "status": "filled",
                     "created_at": datetime(2026, 3, 8, 22, 0, tzinfo=timezone.utc),
+                    "filled_at": datetime(2026, 3, 8, 22, 0, tzinfo=timezone.utc),
                 },
                 {
                     "client_order_id": "dst-next",
                     "notional": 9000,
                     "status": "filled",
                     "created_at": datetime(2026, 3, 9, 4, 30, tzinfo=timezone.utc),
+                    "filled_at": datetime(2026, 3, 9, 4, 30, tzinfo=timezone.utc),
                 },
             ]
 

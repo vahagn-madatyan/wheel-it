@@ -432,15 +432,15 @@ async def get_account_budget(
     account_id = await _paper_account_id(user_id, db)
     try:
         budget = await account_budget(db, user_id, account_id)
-        configured = True
     except MissingRiskInput:
-        budget = DEFAULT_RISK_CONFIG.default_budget
-        configured = False
+        return {
+            "confirmed": False,
+            "suggested_budget": DEFAULT_RISK_CONFIG.default_budget,
+        }
     return {
         "account_id": account_id,
         "budget": budget,
-        "configured": configured,
-        "default_budget": DEFAULT_RISK_CONFIG.default_budget,
+        "confirmed": True,
     }
 
 
@@ -467,7 +467,7 @@ async def confirm_account_budget(
             account_id,
             body.budget,
         )
-    return {"account_id": account_id, "budget": body.budget, "configured": True}
+    return {"account_id": account_id, "budget": body.budget, "confirmed": True}
 
 
 @router.get("/kill-switch")
