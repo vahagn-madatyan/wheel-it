@@ -12,6 +12,7 @@ interface Env {
   ALPACA_DATA_BASE_URL: string;
   ALPACA_OAUTH_AUTHORIZE_URL: string;
   ALPACA_OAUTH_TOKEN_URL: string;
+  ALPACA_OAUTH_REDIRECT_URI: string;
   WHEEL_ACCESS_AUD: string;
   WHEEL_ACCESS_TEAM_DOMAIN: string;
   WHEEL_TOKEN_KEK?: string;
@@ -34,6 +35,7 @@ declare module "cloudflare:workers" {
     ALPACA_DATA_BASE_URL: string;
     ALPACA_OAUTH_AUTHORIZE_URL: string;
     ALPACA_OAUTH_TOKEN_URL: string;
+    ALPACA_OAUTH_REDIRECT_URI: string;
     WHEEL_ACCESS_AUD: string;
     WHEEL_ACCESS_TEAM_DOMAIN: string;
     WHEEL_TOKEN_KEK?: string;

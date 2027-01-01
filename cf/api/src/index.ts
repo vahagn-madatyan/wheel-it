@@ -6,8 +6,9 @@ import { ensureAccount, ensureUser, getOwnedAccount, tradingAccountId } from "./
 import { intentIdempotencyKeyFromPayload } from "./gateway/idempotency";
 import {
   buildAuthorizeUrl,
+  configuredRedirectUri,
   exchangeAuthorizationCode,
-  OAUTH_CALLBACK_PATH,
+  OauthRedirectError,
   pkceChallenge,
   randomUrlSafe,
 } from "./oauth/alpaca";
@@ -609,7 +610,16 @@ async function handleOauthStart(
   if (!clientId) {
     return json({ error: "oauth client is not configured" }, 500);
   }
-  const redirectUri = `${url.origin}${OAUTH_CALLBACK_PATH}`;
+  let redirectUri: string;
+  try {
+    redirectUri = configuredRedirectUri(
+      env.ALPACA_OAUTH_REDIRECT_URI,
+      url.searchParams.get("redirect_uri"),
+    );
+  } catch (error) {
+    const message = error instanceof OauthRedirectError ? error.message : "redirect_uri is not allowed";
+    return json({ error: message }, 400);
+  }
   const state = randomUrlSafe();
   const verifier = randomUrlSafe(48);
   const challenge = await pkceChallenge(verifier);
@@ -658,6 +668,16 @@ async function handleOauthCallback(
   }
   if (new Date(row.expires_at).getTime() < Date.now()) {
     return json({ error: "oauth state expired" }, 400);
+  }
+  try {
+    configuredRedirectUri(env.ALPACA_OAUTH_REDIRECT_URI, row.redirect_uri);
+    configuredRedirectUri(
+      env.ALPACA_OAUTH_REDIRECT_URI,
+      url.searchParams.get("redirect_uri"),
+    );
+  } catch (error) {
+    const message = error instanceof OauthRedirectError ? error.message : "redirect_uri is not allowed";
+    return json({ error: message }, 400);
   }
   const clientId = env.ALPACA_OAUTH_CLIENT_ID ?? "";
   const clientSecret = env.ALPACA_OAUTH_CLIENT_SECRET ?? "";

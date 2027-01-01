@@ -7,4 +7,5 @@ ALPACA_OAUTH_CLIENT_ID=local-client-id
 ALPACA_OAUTH_CLIENT_SECRET=local-client-secret
 ALPACA_OAUTH_AUTHORIZE_URL=http://127.0.0.1:8788/oauth/authorize
 ALPACA_OAUTH_TOKEN_URL=http://127.0.0.1:8788/oauth/token
+ALPACA_OAUTH_REDIRECT_URI=http://127.0.0.1:8787/api/alpaca/oauth/callback
 ALPACA_TRADING_BASE_URL=http://127.0.0.1:8789

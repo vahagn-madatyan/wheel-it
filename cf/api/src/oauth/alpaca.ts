@@ -3,6 +3,36 @@ import { bytesToB64 } from "../crypto/envelope";
 
 export const OAUTH_CALLBACK_PATH = "/api/alpaca/oauth/callback";
 
+export class OauthRedirectError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OauthRedirectError";
+  }
+}
+
+/** Use only the configured redirect URI. Any other value is rejected. */
+export function configuredRedirectUri(
+  configured: string | undefined,
+  requested?: string | null,
+): string {
+  if (!configured) {
+    throw new OauthRedirectError("oauth redirect URI is not configured");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(configured);
+  } catch {
+    throw new OauthRedirectError("oauth redirect URI is invalid");
+  }
+  if (parsed.pathname !== OAUTH_CALLBACK_PATH) {
+    throw new OauthRedirectError("oauth redirect URI path is invalid");
+  }
+  if (requested && requested !== configured) {
+    throw new OauthRedirectError("redirect_uri is not allowed");
+  }
+  return configured;
+}
+
 export function randomUrlSafe(bytes = 32): string {
   const raw = crypto.getRandomValues(new Uint8Array(bytes));
   return bytesToB64(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");

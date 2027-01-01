@@ -4,7 +4,7 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-08-22",
   "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": false,
+  "workers_dev": true,
   "vars": {
     "ENVIRONMENT": "production",
     "PAPER_ONLY": "true",
@@ -16,6 +16,7 @@
     "ALPACA_DATA_BASE_URL": "https://data.alpaca.markets",
     "ALPACA_OAUTH_AUTHORIZE_URL": "https://app.alpaca.markets/oauth/authorize",
     "ALPACA_OAUTH_TOKEN_URL": "https://api.alpaca.markets/oauth/token",
+    "ALPACA_OAUTH_REDIRECT_URI": "https://wheel-it-api.vmadatyan96.workers.dev/api/alpaca/oauth/callback",
     "WHEEL_ACCESS_AUD": "",
     "WHEEL_ACCESS_TEAM_DOMAIN": ""
   },

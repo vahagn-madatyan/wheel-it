@@ -21,6 +21,7 @@ describe("Alpaca OAuth", () => {
     expect(authorize.searchParams.get("redirect_uri")).toBe(
       `https://wheel.local${OAUTH_CALLBACK_PATH}`,
     );
+    expect(authorize.searchParams.get("redirect_uri")).not.toContain("workers.dev");
     const state = authorize.searchParams.get("state");
     expect(state).toBeTruthy();
 
@@ -45,5 +46,30 @@ describe("Alpaca OAuth", () => {
     const body = await callback.text();
     expect(body).not.toContain("oauth-access-token-value");
     vi.unstubAllGlobals();
+  });
+
+  it("rejects a redirect_uri that is not the configured value", async () => {
+    const start = await SELF.fetch(
+      "https://evil.example/api/alpaca/oauth/start?redirect_uri=https://evil.example/callback",
+      {
+        headers: authHeaders("user-a"),
+        redirect: "manual",
+      },
+    );
+    expect(start.status).toBe(400);
+    const body = (await start.json()) as { error: string };
+    expect(body.error).toMatch(/redirect_uri/);
+  });
+
+  it("uses the configured redirect URI even when the request host differs", async () => {
+    const start = await SELF.fetch("https://other-host.example/api/alpaca/oauth/start", {
+      headers: authHeaders("user-a"),
+      redirect: "manual",
+    });
+    expect(start.status).toBe(302);
+    const authorize = new URL(start.headers.get("Location") ?? "");
+    expect(authorize.searchParams.get("redirect_uri")).toBe(
+      "https://wheel.local/api/alpaca/oauth/callback",
+    );
   });
 });

@@ -22,6 +22,8 @@ export default defineConfig(async () => {
             ALPACA_OAUTH_CLIENT_SECRET: "local-client-secret",
             ALPACA_OAUTH_AUTHORIZE_URL: "https://oauth.local.test/oauth/authorize",
             ALPACA_OAUTH_TOKEN_URL: "https://oauth.local.test/oauth/token",
+            ALPACA_OAUTH_REDIRECT_URI:
+              "https://wheel.local/api/alpaca/oauth/callback",
             ALPACA_TRADING_BASE_URL: "https://paper-api.alpaca.markets",
             AUTO_APPROVE_WITHIN_LIMITS: "0",
             LIMIT_PRICE_BOUND_BPS: "100",

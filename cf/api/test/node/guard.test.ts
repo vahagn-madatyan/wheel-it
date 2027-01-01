@@ -21,6 +21,10 @@ describe("production wiring and broker bypass", () => {
     expect(source).not.toContain("AlwaysOpenMarketCalendar");
     expect(source).toContain("paper-api.alpaca.markets");
     expect(source).not.toContain("https://api.alpaca.markets/v2");
+    expect(source).toContain('"name": "wheel-it-api"');
+    expect(source).toContain(
+      "https://wheel-it-api.vmadatyan96.workers.dev/api/alpaca/oauth/callback",
+    );
   });
 
   it("requires D1 migration fields for the ledger contract", () => {
