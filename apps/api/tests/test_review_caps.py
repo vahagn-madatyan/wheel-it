@@ -484,6 +484,39 @@ def test_unfilled_submitted_order_refuses_second_proposal_at_submit():
     assert adapter.submit_calls == 1
 
 
+def test_filled_broker_order_stops_counting_submitted_ledger_row():
+    from datetime import datetime, timezone
+
+    from apps.api.services.trading import reconcile_ledger_rows_with_broker
+    from core.broker.base import BrokerOrder
+
+    class FilledLookup:
+        def get_order_by_client_id(self, client_order_id: str):
+            return BrokerOrder(
+                client_order_id=client_order_id,
+                broker_order_id="b-1",
+                symbol=PUT_A,
+                qty=1,
+                side="sell",
+                status="filled",
+                submitted_at=datetime.now(timezone.utc),
+            )
+
+    rows = reconcile_ledger_rows_with_broker(
+        FilledLookup(),
+        [
+            {
+                "client_order_id": "put-a",
+                "symbol": PUT_A,
+                "intent_type": "sell_put",
+                "qty": 1,
+                "status": "submitted",
+            }
+        ],
+    )
+    assert rows == []
+
+
 def test_open_orders_unavailable_fails_closed():
     from apps.api.services.trading import fetch_broker_open_orders
 

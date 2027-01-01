@@ -536,6 +536,32 @@ async def ledger_reserved_rows(
     return await ledger_exposure_rows(db, user_id, exclude_client_order_id)
 
 
+def reconcile_ledger_rows_with_broker(trade_client, ledger_rows) -> list:
+    """Drop ledger rows the broker has already filled, canceled, or otherwise closed."""
+    lookup = getattr(trade_client, "get_order_by_client_id", None)
+    reconciled = []
+    for row in ledger_rows:
+        status = str(_row_get(row, "status") or "")
+        client_order_id = str(_row_get(row, "client_order_id") or "")
+        if status in {"submitted", "submitting", "partially_filled"} and client_order_id:
+            if not callable(lookup):
+                reconciled.append(row)
+                continue
+            try:
+                order = lookup(client_order_id)
+            except Exception:
+                reconciled.append(row)
+                continue
+            broker_status = str(getattr(order, "status", "") or "") if order else ""
+            if order is not None and not broker_state_counts(broker_status):
+                if isinstance(row, dict):
+                    row = dict(row)
+                    row["status"] = broker_status or "filled"
+                continue
+        reconciled.append(row)
+    return reconciled
+
+
 def union_exposure_rows(ledger_rows, open_orders) -> list:
     seen = {
         str(_row_get(row, "client_order_id") or "")
@@ -611,6 +637,7 @@ async def apply_reserved_exposure(
     ledger_rows = await ledger_reserved_rows(
         db, user_id, exclude_client_order_id=exclude_client_order_id
     )
+    ledger_rows = reconcile_ledger_rows_with_broker(trade_client, ledger_rows)
     open_orders = fetch_broker_open_orders(trade_client)
     rows = union_exposure_rows(ledger_rows, open_orders)
     used = 0.0
