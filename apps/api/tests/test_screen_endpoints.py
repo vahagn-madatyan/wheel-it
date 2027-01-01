@@ -5,7 +5,7 @@ Shared fixtures (SAMPLE_PUT, SAMPLE_CALL, mock_auth, etc.) live in conftest.py.
 """
 
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
