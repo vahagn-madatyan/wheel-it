@@ -21,11 +21,13 @@ import asyncpg
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
 from apps.api.services.trading import (
     MissingRiskInput,
+    apply_reserved_exposure,
     broker_context,
-    contracts_on_symbol,
     intent_from_payload,
     load_gateway,
     persist_gateway,
+    refresh_intent_for_submit,
+    user_trading_lock,
 )
 from core.broker.endpoints import assert_not_live_url
 from core.order_gateway import OrderGatewayError
@@ -93,39 +95,64 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
                 logger.warning("approved order missing approval id")
                 continue
             try:
-                api_key, secret_key, positions, context, _account_id, _option, _stock = (
+                api_key, secret_key, positions, context, account_id, option_client, stock_client = (
                     await broker_context(
                         conn,
                         user_id,
                         exclude_client_order_id=intent.idempotency_key,
                     )
                 )
+                intent, fresh_limit = await refresh_intent_for_submit(
+                    intent,
+                    payload,
+                    option_client,
+                    stock_client,
+                    user_id,
+                    conn,
+                )
+                payload["limit_price"] = fresh_limit
+                payload["delta"] = intent.delta
+                payload["quote_timestamp"] = (
+                    intent.quote_timestamp.isoformat()
+                    if intent.quote_timestamp
+                    else None
+                )
+                payload["earnings_date"] = (
+                    intent.earnings_date.isoformat() if intent.earnings_date else None
+                )
             except (MissingRiskInput, Exception) as exc:
                 logger.warning("worker refused submit: %s", exc)
                 continue
-            context.contracts_on_symbol = contracts_on_symbol(
-                positions, intent.underlying
-            )
-            gateway = await load_gateway(conn, user_id, api_key, secret_key)
-            try:
-                result = gateway.submit_approved_order(
-                    user_id=user_id,
-                    approval_id=approval_id,
-                    intent=intent,
-                    context=context,
-                    now=datetime.now(timezone.utc),
+            async with user_trading_lock(conn, user_id):
+                await apply_reserved_exposure(
+                    conn,
+                    user_id,
+                    account_id,
+                    context,
+                    positions,
+                    intent.underlying,
+                    exclude_client_order_id=intent.idempotency_key,
                 )
-            except OrderGatewayError as exc:
-                logger.warning("worker submit refused: %s", exc)
-                continue
-            if result.status == "rejected":
-                gateway.ledger.mark_status(
-                    user_id, intent.idempotency_key, "rejected"
-                )
-                entry = gateway.ledger.get(user_id, intent.idempotency_key)
-                if entry is not None and result.reasons:
-                    entry.reject_reasons = list(result.reasons)
-            await persist_gateway(conn, user_id, gateway, intent)
+                gateway = await load_gateway(conn, user_id, api_key, secret_key)
+                try:
+                    result = gateway.submit_approved_order(
+                        user_id=user_id,
+                        approval_id=approval_id,
+                        intent=intent,
+                        context=context,
+                        now=datetime.now(timezone.utc),
+                    )
+                except OrderGatewayError as exc:
+                    logger.warning("worker submit refused: %s", exc)
+                    continue
+                if result.status == "rejected":
+                    gateway.ledger.mark_status(
+                        user_id, intent.idempotency_key, "rejected"
+                    )
+                    entry = gateway.ledger.get(user_id, intent.idempotency_key)
+                    if entry is not None and result.reasons:
+                        entry.reject_reasons = list(result.reasons)
+                await persist_gateway(conn, user_id, gateway, intent)
             if result.status == "submitted":
                 submitted += 1
                 logger.info(

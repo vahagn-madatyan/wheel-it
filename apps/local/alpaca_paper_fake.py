@@ -24,6 +24,7 @@ app = FastAPI(title="wheel-it Alpaca paper fake")
 
 # symbol -> last trade price
 PRICES = {"WHEEL": 50.0, "OTHER": 40.0, "AAPL": 50.0}
+QUOTE_OVERRIDES: dict[str, dict[str, Any]] = {}
 
 
 def _occ(underlying: str, exp: date, right: str, strike: float) -> str:
@@ -327,18 +328,21 @@ async def option_snapshots(symbols: str = Query(...)) -> dict[str, Any]:
         contract = CONTRACT_BY_SYMBOL.get(symbol)
         if contract is None:
             continue
-        delta = -0.20 if contract["type"] == "put" else 0.20
+        override = QUOTE_OVERRIDES.get(symbol, {})
+        delta = override.get(
+            "delta", -0.20 if contract["type"] == "put" else 0.20
+        )
         snapshots[symbol] = {
             "latestQuote": {
-                "t": _now(),
-                "bp": 1.20,
+                "t": override.get("timestamp") or _now(),
+                "bp": override.get("bid", 1.20),
                 "bs": 10,
-                "ap": 1.30,
+                "ap": override.get("ask", 1.30),
                 "as": 10,
             },
             "latestTrade": {
-                "t": _now(),
-                "p": 1.25,
+                "t": override.get("timestamp") or _now(),
+                "p": override.get("last", 1.25),
                 "s": 1,
             },
             "greeks": {
@@ -350,6 +354,20 @@ async def option_snapshots(symbols: str = Query(...)) -> dict[str, Any]:
             },
         }
     return {"snapshots": snapshots, "next_page_token": None}
+
+
+@app.post("/admin/quote")
+async def admin_quote(body: dict[str, Any]) -> dict[str, Any]:
+    """Override quote, greeks, or timestamp for one option symbol."""
+    symbol = str(body.get("symbol") or "")
+    if not symbol:
+        raise HTTPException(status_code=400, detail="symbol is required")
+    QUOTE_OVERRIDES[symbol] = {
+        key: body[key]
+        for key in ("delta", "bid", "ask", "last", "timestamp")
+        if key in body
+    }
+    return {"status": "ok", "symbol": symbol, "quote": QUOTE_OVERRIDES[symbol]}
 
 
 @app.post("/admin/assign")

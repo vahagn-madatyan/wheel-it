@@ -83,13 +83,14 @@ def test_unknown_intent_type_returns_4xx(client, mock_auth, mock_db):
     assert resp.status_code in {400, 409, 422}
 
 
+@patch("apps.api.routers.trading.apply_reserved_exposure", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.persist_gateway", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.load_gateway")
 @patch("apps.api.routers.trading.lookup_earnings_date", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.fetch_option_quote_details")
 @patch("apps.api.routers.trading.broker_context", new_callable=AsyncMock)
 def test_call_symbol_under_sell_put_returns_4xx(
-    mock_broker, mock_quote, mock_earnings, mock_load, _persist, client, mock_auth, mock_db
+    mock_broker, mock_quote, mock_earnings, mock_load, _persist, _exposure, client, mock_auth, mock_db
 ):
     mock_broker.return_value = _broker()
     mock_quote.return_value = (-0.20, datetime.now(timezone.utc), 1.25)
@@ -101,13 +102,14 @@ def test_call_symbol_under_sell_put_returns_4xx(
     assert resp.status_code in {400, 409, 422}
 
 
+@patch("apps.api.routers.trading.apply_reserved_exposure", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.persist_gateway", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.load_gateway")
 @patch("apps.api.routers.trading.lookup_earnings_date", new_callable=AsyncMock)
 @patch("apps.api.routers.trading.fetch_option_quote_details")
 @patch("apps.api.routers.trading.broker_context", new_callable=AsyncMock)
 def test_put_symbol_under_sell_call_returns_4xx(
-    mock_broker, mock_quote, mock_earnings, mock_load, _persist, client, mock_auth, mock_db
+    mock_broker, mock_quote, mock_earnings, mock_load, _persist, _exposure, client, mock_auth, mock_db
 ):
     mock_broker.return_value = _broker([_position("AAPL", "100")])
     mock_quote.return_value = (0.20, datetime.now(timezone.utc), 1.25)

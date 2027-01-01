@@ -21,8 +21,9 @@ from apps.api.services.proposals import (
 from apps.api.services.trading import (
     MissingRiskInput,
     broker_context,
-    contracts_on_symbol,
+    apply_reserved_exposure,
     fake_assignment_allowed,
+    user_trading_lock,
     fetch_option_quote_details,
     fetch_stock_quote,
     intent_idempotency_key_from_payload,
@@ -133,7 +134,6 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
     except (ProposalError, MissingRiskInput, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    context.contracts_on_symbol = contracts_on_symbol(positions, underlying)
     context.now = datetime.now(timezone.utc)
     if intent_type in CLOSE_INTENTS:
         notional = 0.0
@@ -174,12 +174,19 @@ async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
         paper=True,
         live_opt_in=False,
     )
-    gateway = await load_gateway(db, user_id, api_key, secret_key)
     try:
-        result = gateway.request_order(intent, context)
-    except OrderGatewayError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-    await persist_gateway(db, user_id, gateway, intent)
+        async with user_trading_lock(db, user_id):
+            await apply_reserved_exposure(
+                db, user_id, account_id, context, positions, underlying
+            )
+            gateway = await load_gateway(db, user_id, api_key, secret_key)
+            try:
+                result = gateway.request_order(intent, context)
+            except OrderGatewayError as exc:
+                raise HTTPException(status_code=403, detail=str(exc)) from exc
+            await persist_gateway(db, user_id, gateway, intent)
+    except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if result.status == "rejected":
         raise HTTPException(
             status_code=409,

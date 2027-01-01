@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import app
 from apps.api.services.rate_limiter import RateLimiter, MAX_REQUESTS, WINDOW_SECONDS
-from apps.api.tests.conftest import SAMPLE_PUT, SAMPLE_CALL
+from apps.api.tests.conftest import SAMPLE_PUT, SAMPLE_CALL, long_shares, make_screen_clients
 
 
 # ---------------------------------------------------------------------------
@@ -274,7 +274,7 @@ def test_rate_limit_blocks_put_screen_endpoint(
     rate_limited_app,
 ):
     """Submit 3 put screens, verify 4th returns 429."""
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     auth_headers = {"Authorization": "Bearer fake"}
 
     for _ in range(MAX_REQUESTS):
@@ -309,7 +309,7 @@ def test_rate_limit_blocks_call_screen_endpoint(
     rate_limited_app,
 ):
     """Submit 3 call screens, verify 4th returns 429."""
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     auth_headers = {"Authorization": "Bearer fake"}
 
     for _ in range(MAX_REQUESTS):
@@ -344,7 +344,7 @@ def test_put_and_call_share_same_counter(
     rate_limited_app,
 ):
     """2 puts + 1 call = 3 total; the 4th request (either) returns 429."""
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients(positions=[long_shares()])
     auth_headers = {"Authorization": "Bearer fake"}
 
     # 2 put screens

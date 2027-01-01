@@ -11,7 +11,7 @@ from jose import jwt
 
 from apps.api.main import app
 from apps.api.services.auth import get_current_user
-from apps.api.tests.conftest import SAMPLE_PUT, TEST_JWT_SECRET, TEST_USER_ID
+from apps.api.tests.conftest import SAMPLE_PUT, TEST_JWT_SECRET, TEST_USER_ID, make_screen_clients
 
 USER_B = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
 
@@ -55,7 +55,7 @@ def test_store_live_alpaca_key_returns_403(client, mock_auth, mock_db, mock_encr
 def test_user_b_gets_404_on_user_a_screen_run(
     _keys, mock_clients, _screen, client, mock_db, mock_encryption
 ):
-    mock_clients.return_value = (MagicMock(), MagicMock(), MagicMock())
+    mock_clients.return_value = make_screen_clients()
     app.dependency_overrides[get_current_user] = lambda: TEST_USER_ID
     try:
         submit = client.post(

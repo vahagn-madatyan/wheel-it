@@ -28,6 +28,12 @@ class FakeEarningsProvider:
 
     def __init__(self, days_ahead: int = 60) -> None:
         self.days_ahead = days_ahead
+        self.overrides: dict[str, Optional[date]] = {}
+
+    def set_earnings_date(self, symbol: str, earnings: Optional[date]) -> None:
+        self.overrides[symbol] = earnings
 
     async def earnings_date(self, user_id: str, symbol: str, db) -> Optional[date]:
+        if symbol in self.overrides:
+            return self.overrides[symbol]
         return date.today() + timedelta(days=self.days_ahead)

@@ -26,7 +26,9 @@ class CallScreenRequest(BaseModel):
     """Request body for submitting a call screening run."""
 
     symbol: str = Field(..., description="Underlying ticker for covered calls")
-    cost_basis: float = Field(..., gt=0, description="Average entry price of shares")
+    cost_basis: Optional[float] = Field(
+        None, description="Ignored. Cost basis is derived from the held position."
+    )
     preset: str = Field("moderate", description="Screener preset: conservative, moderate, aggressive")
 
 

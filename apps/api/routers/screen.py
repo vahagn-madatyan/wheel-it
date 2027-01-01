@@ -25,6 +25,8 @@ from apps.api.services.key_retrieval import retrieve_alpaca_keys
 from apps.api.services.rate_limiter import RateLimiter, get_rate_limiter
 from apps.api.services.proposals import ProposalError, build_opening_proposal
 from apps.api.services.task_store import TaskStatus
+from apps.api.services.trading import MissingRiskInput, account_budget
+from config.risk import DEFAULT_RISK_CONFIG
 
 from screener.config_loader import ScreenerConfig, load_preset
 from screener.put_screener import screen_puts
@@ -38,6 +40,41 @@ router = APIRouter(prefix="/api/screen", tags=["screening"])
 def _get_task_store(request: Request):
     """Retrieve the shared TaskStore from app state."""
     return request.app.state.task_store
+
+
+async def _capped_buying_power(trade_client, db, user_id: str, requested: float) -> float:
+    account = trade_client.get_account()
+    buying_power = getattr(account, "buying_power", None)
+    if buying_power in (None, ""):
+        raise MissingRiskInput("account buying power is missing; fail closed")
+    real_budget = float(buying_power)
+    account_id = str(getattr(account, "id", "") or "")
+    if account_id:
+        try:
+            real_budget = min(real_budget, await account_budget(db, user_id, account_id))
+        except MissingRiskInput:
+            real_budget = min(real_budget, DEFAULT_RISK_CONFIG.default_budget)
+    else:
+        real_budget = min(real_budget, DEFAULT_RISK_CONFIG.default_budget)
+    return min(float(requested), real_budget)
+
+
+def _held_share_cost_basis(trade_client, symbol: str) -> float:
+    positions = trade_client.get_all_positions()
+    for pos in positions:
+        if str(getattr(pos, "symbol", "")) != symbol:
+            continue
+        asset = str(getattr(pos, "asset_class", "")).lower()
+        if "option" in asset:
+            continue
+        qty = float(getattr(pos, "qty", 0) or 0)
+        if qty < 100:
+            continue
+        price = getattr(pos, "avg_entry_price", None)
+        if price in (None, ""):
+            raise MissingRiskInput("held share cost basis is missing; fail closed")
+        return float(price)
+    raise MissingRiskInput("covered-call screen requires 100 held shares")
 
 
 def _attach_opening_proposals(store, user_id: str, intent_type: str, results, positions):
@@ -104,13 +141,20 @@ async def submit_put_screen(
     except LiveEndpointRefused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    try:
+        buying_power = await _capped_buying_power(
+            trade_client, db, user_id, body.buying_power
+        )
+    except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     run_id = store.submit("put_screen", user_id=user_id)
 
     # Launch background screening coroutine
     asyncio.ensure_future(
         _run_put_screen(
             store, run_id, trade_client, option_client,
-            body.symbols, body.buying_power, config, stock_client,
+            body.symbols, buying_power, config, stock_client,
             request.app.state.proposal_store, user_id,
         )
     )
@@ -186,12 +230,17 @@ async def submit_call_screen(
     except LiveEndpointRefused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
 
+    try:
+        cost_basis = _held_share_cost_basis(trade_client, body.symbol)
+    except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     run_id = store.submit("call_screen", user_id=user_id)
 
     asyncio.ensure_future(
         _run_call_screen(
             store, run_id, trade_client, option_client,
-            body.symbol, body.cost_basis, config,
+            body.symbol, cost_basis, config,
             request.app.state.proposal_store, user_id,
         )
     )

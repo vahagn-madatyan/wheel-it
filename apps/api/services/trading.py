@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from typing import Any, Optional
 
@@ -107,7 +108,10 @@ async def persist_gateway(db, user_id: str, gateway: OrderGateway, intent: Optio
     for entry in gateway.ledger.list_for_user(user_id):
         payload = entry.intent_payload
         if intent and intent.idempotency_key == entry.client_order_id:
+            previous = payload if isinstance(payload, dict) else {}
             payload = _intent_to_payload(intent)
+            if payload.get("limit_price") is None:
+                payload["limit_price"] = previous.get("limit_price")
             entry.intent_payload = payload
         await db.execute(
             """
@@ -414,6 +418,184 @@ async def broker_context(
         live_opt_in=False,
     )
     return api_key, secret_key, positions, context, account_id, option_client, stock_client
+
+
+RESERVED_OPENING_STATUSES = ("pending_approval", "approved", "submitting")
+LIMIT_TOLERANCE = 0.10
+
+
+@asynccontextmanager
+async def user_trading_lock(db, user_id: str):
+    """Serialize cap checks and ledger reservation for one user."""
+    transaction = getattr(db, "transaction", None)
+    if callable(transaction) and db.__class__.__module__.startswith("asyncpg"):
+        async with db.transaction():
+            await _advisory_lock(db, user_id)
+            yield
+        return
+    await _advisory_lock(db, user_id)
+    yield
+
+
+async def _advisory_lock(db, user_id: str) -> None:
+    execute = getattr(db, "execute", None)
+    if not callable(execute):
+        return
+    if not db.__class__.__module__.startswith("asyncpg"):
+        return
+    await db.execute("SELECT pg_advisory_xact_lock(hashtext($1))", str(user_id))
+
+
+async def ledger_reserved_rows(
+    db, user_id: str, exclude_client_order_id: Optional[str] = None
+) -> list:
+    fetch = getattr(db, "fetch", None)
+    if not callable(fetch):
+        return []
+    try:
+        rows = await db.fetch(
+            """
+            SELECT client_order_id, symbol, intent_type, qty, notional, status
+            FROM order_ledger
+            WHERE user_id = $1
+              AND status IN ('pending_approval', 'approved', 'submitting')
+              AND ($2::text IS NULL OR client_order_id <> $2)
+            """,
+            uuid.UUID(user_id),
+            exclude_client_order_id,
+        )
+    except Exception:
+        return []
+    return list(rows or [])
+
+
+def _row_get(row, key, default=None):
+    if isinstance(row, dict):
+        return row.get(key, default)
+    try:
+        return row[key]
+    except Exception:
+        return getattr(row, key, default)
+
+
+def reserved_contracts_on_symbol(positions, rows, underlying: str) -> int:
+    count = contracts_on_symbol(positions, underlying)
+    held = {str(getattr(pos, "symbol", "")) for pos in positions}
+    for row in rows:
+        if _row_get(row, "intent_type") not in {"sell_put", "sell_call"}:
+            continue
+        symbol = str(_row_get(row, "symbol") or "")
+        if symbol in held:
+            continue
+        try:
+            und, _, _ = parse_option_symbol(symbol)
+        except ValueError:
+            und = symbol
+        if und == underlying:
+            count += abs(int(_row_get(row, "qty") or 0))
+    return count
+
+
+def reserved_open_positions(positions, rows) -> int:
+    held = {str(getattr(pos, "symbol", "")) for pos in positions}
+    extra = 0
+    for row in rows:
+        if _row_get(row, "intent_type") not in {"sell_put", "sell_call"}:
+            continue
+        symbol = str(_row_get(row, "symbol") or "")
+        if symbol and symbol not in held:
+            extra += 1
+    return len(list(positions)) + extra
+
+
+async def apply_reserved_exposure(
+    db,
+    user_id: str,
+    account_id: str,
+    context: RiskContext,
+    positions,
+    underlying: str,
+    exclude_client_order_id: Optional[str] = None,
+) -> RiskContext:
+    rows = await ledger_reserved_rows(
+        db, user_id, exclude_client_order_id=exclude_client_order_id
+    )
+    used = await ledger_daily_notional(
+        db, user_id, exclude_client_order_id=exclude_client_order_id
+    )
+    budget = await account_budget(db, user_id, account_id)
+    context.contracts_on_symbol = reserved_contracts_on_symbol(
+        positions, rows, underlying
+    )
+    context.open_positions = reserved_open_positions(positions, rows)
+    context.daily_notional_used = used
+    context.budget_remaining = budget - used
+    return context
+
+
+def rebind_sell_limit(
+    approved_limit: Optional[float], fresh_mid: Optional[float]
+) -> float:
+    if fresh_mid is None:
+        raise MissingRiskInput("fresh mid price is missing; fail closed")
+    if approved_limit is None:
+        return float(fresh_mid)
+    approved = float(approved_limit)
+    fresh = float(fresh_mid)
+    if fresh < approved * (1.0 - LIMIT_TOLERANCE):
+        raise MissingRiskInput("fresh mid moved beyond limit tolerance; fail closed")
+    # A sell limit may not be raised above the approved limit.
+    return min(fresh, approved)
+
+
+async def refresh_intent_for_submit(
+    intent: OrderIntent,
+    payload: dict[str, Any],
+    option_client,
+    stock_client,
+    user_id: str,
+    db,
+) -> tuple[OrderIntent, Optional[float]]:
+    approved_limit = payload.get("limit_price")
+    if intent.intent_type in {"sell_put", "sell_call"} or (
+        intent.intent_type in {"liquidate", "close_position"}
+        and intent.strike is not None
+    ):
+        delta, quote_timestamp, fresh_mid = fetch_option_quote_details(
+            option_client, intent.symbol
+        )
+    else:
+        quote_timestamp, fresh_mid = fetch_stock_quote(stock_client, intent.symbol)
+        delta = intent.delta
+    earnings = await lookup_earnings_date_safe(user_id, intent.underlying, db)
+    limit_price = rebind_sell_limit(
+        None if approved_limit in (None, "") else float(approved_limit),
+        fresh_mid,
+    )
+    refreshed = OrderIntent(
+        user_id=intent.user_id,
+        account_id=intent.account_id,
+        symbol=intent.symbol,
+        underlying=intent.underlying,
+        side=intent.side,
+        qty=intent.qty,
+        intent_type=intent.intent_type,
+        notional=intent.notional,
+        idempotency_key=intent.idempotency_key,
+        strike=intent.strike,
+        delta=delta,
+        quote_timestamp=quote_timestamp,
+        earnings_date=earnings,
+        paper=intent.paper,
+        live_opt_in=intent.live_opt_in,
+    )
+    return refreshed, limit_price
+
+
+async def lookup_earnings_date_safe(user_id: str, symbol: str, db):
+    from apps.api.services.earnings import lookup_earnings_date
+
+    return await lookup_earnings_date(user_id, symbol, db)
 
 
 def contracts_on_symbol(positions, underlying: str) -> int:
