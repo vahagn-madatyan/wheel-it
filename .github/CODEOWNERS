@@ -1,0 +1,13 @@
+# Skills supply-chain ownership. See SKILLS-POLICY.md.
+# Require owner review for agent skills, plugins, MCP configs, CI workflows, and this policy.
+
+/.agents/ @vahagn-madatyan
+/.cursor/ @vahagn-madatyan
+/.claude/ @vahagn-madatyan
+**/skills/ @vahagn-madatyan
+**/plugins/ @vahagn-madatyan
+**/.mcp.json @vahagn-madatyan
+/skills.lock @vahagn-madatyan
+/.github/workflows/ @vahagn-madatyan
+/.github/CODEOWNERS @vahagn-madatyan
+/SKILLS-POLICY.md @vahagn-madatyan
