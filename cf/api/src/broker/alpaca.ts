@@ -207,14 +207,33 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
       return null;
     }
     if (!response.ok) {
-      return null;
+      throw new Error(`order status failed: ${response.status}`);
     }
     const body = (await response.json()) as Record<string, unknown>;
+    return this.mapOrder(clientOrderId, body);
+  }
+
+  async getOrderByBrokerId(brokerOrderId: string): Promise<BrokerOrder | null> {
+    const response = await fetch(`${this.baseUrl}/v2/orders/${encodeURIComponent(brokerOrderId)}`, {
+      headers: this.headers(),
+    });
+    if (response.status === 404) {
+      return null;
+    }
+    if (!response.ok) {
+      throw new Error(`order status failed: ${response.status}`);
+    }
+    const body = (await response.json()) as Record<string, unknown>;
+    return this.mapOrder(String(body.client_order_id ?? ""), body);
+  }
+
+  private mapOrder(clientOrderId: string, body: Record<string, unknown>): BrokerOrder {
     return {
       clientOrderId,
       brokerOrderId: String(body.id ?? ""),
       symbol: String(body.symbol ?? ""),
       qty: Number(body.qty ?? 0),
+      filledQty: Number(body.filled_qty ?? 0),
       side: String(body.side ?? ""),
       status: String(body.status ?? ""),
       submittedAt: new Date(),

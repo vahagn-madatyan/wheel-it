@@ -85,10 +85,12 @@ export function collectExposure(input: {
     if (!isWorkingLedgerStatus(entry.status)) {
       continue;
     }
-    const matched = brokerByKey.get(entry.clientOrderId);
+    const matched =
+      brokerByKey.get(entry.clientOrderId) ||
+      (entry.brokerOrderId ? brokerByKey.get(`broker:${entry.brokerOrderId}`) : undefined);
     const remaining = matched
       ? remainingQty(matched)
-      : Math.abs(entry.qty);
+      : Math.max(0, Math.abs(entry.qty) - Math.abs(Number(entry.filledQty ?? 0)));
     if (remaining <= 0) {
       continue;
     }
@@ -178,8 +180,9 @@ export async function buildServerRiskInputs(input: {
   let openOrders: BrokerOrder[];
   try {
     openOrders = await input.adapter.getOpenOrders();
-  } catch {
-    throw new MissingRiskSource("open orders unavailable; fail closed");
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "open orders unavailable";
+    throw new MissingRiskSource(`${detail}; fail closed`);
   }
   let underlying = input.request.symbol;
   let strike: number | null = null;

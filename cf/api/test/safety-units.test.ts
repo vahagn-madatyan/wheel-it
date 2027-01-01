@@ -268,6 +268,37 @@ describe("unit safety regressions", () => {
     expect(exposure.contractsOnUnderlying("AAPL")).toBe(2);
   });
 
+  it("counts a filled order once after it leaves open orders", async () => {
+    const { collectExposure } = await import("../src/sources");
+    const exposure = collectExposure({
+      positions: [
+        {
+          symbol: "AAPL260717P00050000",
+          qty: -1,
+          assetClass: "us_option",
+          avgEntryPrice: 1.25,
+        },
+      ],
+      ledger: [
+        {
+          clientOrderId: "filled-1",
+          userId: "u",
+          accountId: "a",
+          symbol: "AAPL260717P00050000",
+          intentType: "sell_put",
+          qty: 1,
+          filledQty: 1,
+          notional: 5000,
+          status: "filled",
+          createdAt: NOW,
+          rejectReasons: [],
+        },
+      ],
+      openOrders: [],
+    });
+    expect(exposure.contractsOnUnderlying("AAPL")).toBe(1);
+  });
+
   it("refuses a buy side on an opening submit and a close without a held short", async () => {
     const adapter = new FakeBrokerAdapter(true);
     await expect(

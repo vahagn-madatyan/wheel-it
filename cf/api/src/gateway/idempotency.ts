@@ -9,6 +9,7 @@ export interface IntentPayload {
   strike?: number | null;
   expiry?: string;
   quote_timestamp?: string;
+  cycle?: number;
 }
 
 export function canonicalIntentPayload(
@@ -25,6 +26,7 @@ export function canonicalIntentPayload(
     intent_type: payload.intent_type,
     strike: strike == null ? null : Math.round(Number(strike) * 10_000) / 10_000,
     expiry: payload.expiry || "",
+    cycle: payload.cycle ?? 0,
   };
 }
 

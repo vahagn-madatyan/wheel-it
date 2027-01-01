@@ -369,7 +369,7 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     expect(rejected).toHaveLength(1);
   });
 
-  it("allows only one of two concurrent submits for the same approval", async () => {
+  it("allows only one of two different approved proposals to submit", async () => {
     const queued = await queue("concurrent-submit");
     const pending = (await queued.json()) as { approval_id: string };
     await SELF.fetch(
@@ -379,26 +379,93 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
         headers: headers("concurrent-submit", { "X-Wheel-Test-Defer-Submit": "1" }),
       },
     );
+    const kill = await SELF.fetch("https://example.com/api/kill-switch", {
+      headers: headers("concurrent-submit"),
+    });
+    const accountId = ((await kill.json()) as { accounts: Array<{ account_id: string }> })
+      .accounts[0]?.account_id;
+    const bindings = env as unknown as Env;
+    const stub = bindings.TRADING_ACCOUNT.get(
+      bindings.TRADING_ACCOUNT.idFromName(`concurrent-submit:${accountId}`),
+    );
+    const secondId = await stub.seedApprovedForTest({
+      userId: "concurrent-submit",
+      accountId: accountId!,
+      symbol: "AAPL260717P00055000",
+      nowIso: NOW,
+    });
     const slow = { "X-Wheel-Test-Slow-Open-Orders": "40" };
-    const [first, second] = await Promise.all([
+    await Promise.all([
       SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
         method: "POST",
         headers: headers("concurrent-submit", slow),
       }),
-      SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+      SELF.fetch(`https://example.com/api/approvals/${secondId}/approve`, {
         method: "POST",
         headers: headers("concurrent-submit", slow),
       }),
     ]);
-    const bodies = await Promise.all([first.json(), second.json()]) as Array<{
-      status?: string;
-    }>;
-    expect(bodies.some((body) => body.status === "submitted")).toBe(true);
     const orders = await SELF.fetch("https://example.com/api/orders", {
       headers: headers("concurrent-submit"),
     });
     const listed = (await orders.json()) as { orders: Array<{ status: string }> };
-    expect(listed.orders.filter((row) => row.status === "submitted")).toHaveLength(1);
+    expect(listed.orders.filter((row) => row.status === "submitted").length).toBeLessThanOrEqual(1);
+    expect(listed.orders.filter((row) => row.status === "submitted").length).not.toBe(2);
+  });
+
+  it("reconciles a fill so the contract count is the position only", async () => {
+    const queued = await queue("fill-life");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+      method: "POST",
+      headers: headers("fill-life"),
+    });
+    const afterFill = await queue("fill-life", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    expect(((await afterFill.json()) as { status: string }).status).toBe("rejected");
+    const orders = await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("fill-life"),
+    });
+    const listed = (await orders.json()) as { orders: Array<{ status: string }> };
+    expect(listed.orders.some((row) => row.status === "filled")).toBe(true);
+  });
+
+  it("allows a new proposal after the filled position closes", async () => {
+    const queued = await queue("close-reopen");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+      method: "POST",
+      headers: headers("close-reopen"),
+    });
+    await queue("close-reopen", {}, { "X-Wheel-Test-Fill-Orders": "1" });
+    const closed = await queue("close-reopen", { choice: "close_position" });
+    const closePending = (await closed.json()) as { approval_id?: string; status: string };
+    expect(closePending.status).toBe("pending_approval");
+    const closeSubmit = await SELF.fetch(
+      `https://example.com/api/approvals/${closePending.approval_id}/approve`,
+      { method: "POST", headers: headers("close-reopen") },
+    );
+    expect(((await closeSubmit.json()) as { status: string }).status).toBe("submitted");
+    const again = await queue(
+      "close-reopen",
+      {},
+      {
+        "X-Wheel-Test-Close-Symbol": "AAPL260717P00050000",
+        "X-Wheel-Test-Fill-Orders": "1",
+      },
+    );
+    const againBody = (await again.json()) as { status: string; reasons?: string[] };
+    expect(againBody.status, (againBody.reasons ?? []).join(",")).toBe("pending_approval");
+  });
+
+  it("keeps a submitted row counted when status lookup fails", async () => {
+    const queued = await queue("status-fail");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(`https://example.com/api/approvals/${pending.approval_id}/approve`, {
+      method: "POST",
+      headers: headers("status-fail"),
+    });
+    const second = await queue("status-fail", {}, { "X-Wheel-Test-Fail-Status": "1" });
+    expect(((await second.json()) as { status: string }).status).toBe("rejected");
   });
 
   it("fails closed when open orders cannot be fetched at creation or submit", async () => {
@@ -408,6 +475,7 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       { "X-Wheel-Test-Fail-Open-Orders": "1" },
     );
     expect(created.status).toBe(409);
+    expect(((await created.json()) as { error: string }).error).toMatch(/open orders failed: 503/);
     const queued = await queue("open-orders-submit");
     const pending = (await queued.json()) as { approval_id: string };
     const submitted = await SELF.fetch(

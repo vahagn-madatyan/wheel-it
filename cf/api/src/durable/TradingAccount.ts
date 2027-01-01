@@ -70,6 +70,7 @@ export class TradingAccount extends DurableObject<Env> {
         symbol TEXT NOT NULL,
         intent_type TEXT NOT NULL,
         qty INTEGER NOT NULL,
+        filled_qty INTEGER NOT NULL DEFAULT 0,
         notional REAL NOT NULL,
         status TEXT NOT NULL,
         created_at TEXT NOT NULL,
@@ -103,6 +104,11 @@ export class TradingAccount extends DurableObject<Env> {
     this.sql().exec(
       "INSERT OR IGNORE INTO kill_switch (id, tripped, reason) VALUES (1, 0, NULL)",
     );
+    try {
+      this.sql().exec("ALTER TABLE ledger ADD COLUMN filled_qty INTEGER NOT NULL DEFAULT 0");
+    } catch {
+      // column already present
+    }
   }
 
   private restore(): void {
@@ -120,6 +126,7 @@ export class TradingAccount extends DurableObject<Env> {
         notional: Number(row.notional),
         status: String(row.status),
         createdAt: new Date(String(row.created_at)),
+        filledQty: row.filled_qty == null ? 0 : Number(row.filled_qty),
         submittedAt: row.submitted_at ? new Date(String(row.submitted_at)) : null,
         brokerOrderId: row.broker_order_id ? String(row.broker_order_id) : null,
         approvalId: row.approval_id ? String(row.approval_id) : null,
@@ -252,6 +259,9 @@ export class TradingAccount extends DurableObject<Env> {
     quoteBid?: number;
     quoteAsk?: number;
     failOpenOrders?: boolean;
+    failStatusLookup?: boolean;
+    fillOrders?: boolean;
+    closeSymbol?: string;
     openOrdersDelayMs?: number;
     accountBuyingPower?: number;
     accountCash?: number;
@@ -266,7 +276,14 @@ export class TradingAccount extends DurableObject<Env> {
       adapter.staleQuote = Boolean(flags.staleQuote);
       adapter.missingAccount = Boolean(flags.missingAccount);
       adapter.failOpenOrders = Boolean(flags.failOpenOrders);
+      adapter.failStatusLookup = Boolean(flags.failStatusLookup);
       adapter.openOrdersDelayMs = Number(flags.openOrdersDelayMs ?? 0);
+      if (flags.fillOrders) {
+        adapter.fillOpenOrders();
+      }
+      if (flags.closeSymbol) {
+        adapter.closeHeldOption(flags.closeSymbol);
+      }
       if (flags.accountBuyingPower != null) {
         adapter.account.buyingPower = flags.accountBuyingPower;
       }
@@ -308,6 +325,40 @@ export class TradingAccount extends DurableObject<Env> {
       }
     }
     this.testEarnings.missing = Boolean(flags.missingEarnings);
+  }
+
+  async seedApprovedForTest(input: {
+    userId: string;
+    accountId: string;
+    symbol: string;
+    nowIso: string;
+  }): Promise<string> {
+    if (this.env.ENVIRONMENT !== "test") {
+      throw new Error("test seed is not available");
+    }
+    const clientOrderId = `seed-${input.symbol}`;
+    this.requireGateway().ledger.reserve({
+      clientOrderId,
+      userId: input.userId,
+      accountId: input.accountId,
+      symbol: input.symbol,
+      intentType: "sell_put",
+      qty: 1,
+      filledQty: 0,
+      notional: 5500,
+      status: "approved",
+      createdAt: new Date(input.nowIso),
+      rejectReasons: [],
+    });
+    const approval = this.requireGateway().approvals.create({
+      userId: input.userId,
+      accountId: input.accountId,
+      clientOrderId,
+      now: new Date(input.nowIso),
+    });
+    this.requireGateway().approvals.approve(approval.approvalId, input.userId, new Date(input.nowIso));
+    await this.persist();
+    return approval.approvalId;
   }
 
   private async persist(): Promise<void> {
@@ -357,15 +408,16 @@ export class TradingAccount extends DurableObject<Env> {
   private writeLedger(entry: LedgerEntry): void {
     this.sql().exec(
       `INSERT OR REPLACE INTO ledger
-       (client_order_id, user_id, account_id, symbol, intent_type, qty, notional, status,
+       (client_order_id, user_id, account_id, symbol, intent_type, qty, filled_qty, notional, status,
         created_at, submitted_at, broker_order_id, approval_id, reject_reasons, intent_payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       entry.clientOrderId,
       entry.userId,
       entry.accountId,
       entry.symbol,
       entry.intentType,
       entry.qty,
+      entry.filledQty ?? 0,
       entry.notional,
       entry.status,
       entry.createdAt.toISOString(),
@@ -498,6 +550,48 @@ export class TradingAccount extends DurableObject<Env> {
     return this.withAccountLock(() => this.proposeAndQueueLocked(input));
   }
 
+  private async reconcileOrderStatuses(): Promise<void> {
+    await this.ensureProductionAdapter();
+    const meta = this.readMeta();
+    if (!meta) {
+      return;
+    }
+    const adapter = this.requireGateway().adapter;
+    for (const entry of this.requireGateway().ledger.listForUser(meta.userId)) {
+      if (["rejected", "expired", "canceled", "cancelled", "filled"].includes(entry.status)) {
+        continue;
+      }
+      if (!["submitted", "submitting", "accepted", "partially_filled"].includes(entry.status)) {
+        continue;
+      }
+      let found = null;
+      try {
+        found = await adapter.getOrderByClientId(entry.clientOrderId);
+        if (!found && entry.brokerOrderId) {
+          found = await adapter.getOrderByBrokerId(entry.brokerOrderId);
+        }
+      } catch {
+        continue;
+      }
+      if (!found) {
+        continue;
+      }
+      entry.filledQty = Number(found.filledQty ?? 0);
+      const status = found.status.toLowerCase();
+      if (status === "filled") {
+        entry.status = "filled";
+      } else if (status === "partially_filled") {
+        entry.status = "partially_filled";
+      } else if (status === "canceled" || status === "cancelled") {
+        entry.status = "canceled";
+      } else if (status === "expired") {
+        entry.status = "expired";
+      } else if (status === "rejected") {
+        entry.status = "rejected";
+      }
+    }
+  }
+
   private async proposeAndQueueLocked(input: {
     userId: string;
     accountId: string;
@@ -506,6 +600,7 @@ export class TradingAccount extends DurableObject<Env> {
     nowIso: string;
   }): Promise<GatewayResult> {
     await this.ensureProductionAdapter();
+    await this.reconcileOrderStatuses();
     let derived;
     try {
       const occupied = this.requireGateway()
@@ -525,9 +620,17 @@ export class TradingAccount extends DurableObject<Env> {
         occupied,
       );
     } catch (error) {
-      throw new Error(error instanceof Error ? error.message : "proposal refused");
+      const message = error instanceof Error ? error.message : "proposal refused";
+      throw new Error(message.includes("fail closed") ? message : `${message}; fail closed`);
     }
     const { intentIdempotencyKeyFromPayload } = await import("../gateway/idempotency");
+    const priorTerminal = this.requireGateway()
+      .ledger.listForUser(input.userId)
+      .filter(
+        (entry) =>
+          entry.symbol === derived.symbol &&
+          ["filled", "canceled", "cancelled", "expired", "rejected"].includes(entry.status),
+      ).length;
     const idempotencyKey = await intentIdempotencyKeyFromPayload({
       user_id: input.userId,
       account_id: input.accountId,
@@ -536,6 +639,7 @@ export class TradingAccount extends DurableObject<Env> {
       side: derived.side,
       qty: derived.qty,
       intent_type: derived.intentType,
+      cycle: priorTerminal,
     });
     return this.requestOrderFromClient(
       {
@@ -614,6 +718,10 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async approve(approvalId: string, userId: string, nowIso: string): Promise<void> {
+    return this.withAccountLock(() => this.approveLocked(approvalId, userId, nowIso));
+  }
+
+  private async approveLocked(approvalId: string, userId: string, nowIso: string): Promise<void> {
     this.requireGateway().approvals.approve(approvalId, userId, new Date(nowIso));
     const approval = this.requireGateway().approvals.get(approvalId);
     if (approval) {
@@ -624,6 +732,10 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async reject(approvalId: string, userId: string, nowIso: string): Promise<void> {
+    return this.withAccountLock(() => this.rejectLocked(approvalId, userId, nowIso));
+  }
+
+  private async rejectLocked(approvalId: string, userId: string, nowIso: string): Promise<void> {
     this.requireGateway().approvals.reject(approvalId, userId, new Date(nowIso));
     const approval = this.requireGateway().approvals.get(approvalId);
     if (approval) {
@@ -646,6 +758,7 @@ export class TradingAccount extends DurableObject<Env> {
     nowIso: string;
   }): Promise<GatewayResult> {
     assertPaperOnlyBoot(this.env);
+    await this.reconcileOrderStatuses();
     await this.applyGlobalKillSwitch();
     const approval = this.requireGateway().approvals.get(input.approvalId);
     if (!approval || approval.userId !== input.userId) {
@@ -687,6 +800,10 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async submitApprovedOrders(nowIso: string): Promise<GatewayResult[]> {
+    return this.withAccountLock(() => this.submitApprovedOrdersLocked(nowIso));
+  }
+
+  private async submitApprovedOrdersLocked(nowIso: string): Promise<GatewayResult[]> {
     const meta = this.readMeta();
     if (!meta) {
       return [];
@@ -702,7 +819,7 @@ export class TradingAccount extends DurableObject<Env> {
       }
       try {
         results.push(
-          await this.submitApproved({
+          await this.submitApprovedLocked({
             userId: meta.userId,
             approvalId: approval.approvalId,
             nowIso,
@@ -722,8 +839,13 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   async reconcile(nowIso: string): Promise<GatewayResult[]> {
+    return this.withAccountLock(() => this.reconcileLocked(nowIso));
+  }
+
+  private async reconcileLocked(nowIso: string): Promise<GatewayResult[]> {
     try {
       await this.ensureProductionAdapter();
+      await this.reconcileOrderStatuses();
     } catch (error) {
       const reason = error instanceof Error ? error.message : "cannot reconcile";
       return [
@@ -798,6 +920,10 @@ export class TradingAccount extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    return this.withAccountLock(() => this.alarmLocked());
+  }
+
+  private async alarmLocked(): Promise<void> {
     const now = new Date();
     try {
       await this.ensureProductionAdapter();
@@ -822,8 +948,9 @@ export class TradingAccount extends DurableObject<Env> {
         }
       }
     }
-    await this.submitApprovedOrders(now.toISOString());
-    await this.reconcile(now.toISOString());
+    await this.reconcileOrderStatuses();
+    await this.submitApprovedOrdersLocked(now.toISOString());
+    await this.reconcileLocked(now.toISOString());
     await this.persist();
     await this.scheduleAlarm();
   }

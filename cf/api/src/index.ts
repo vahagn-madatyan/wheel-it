@@ -541,6 +541,11 @@ async function handleCreateProposal(
       ...(cost ? { shareCostBasis: Number(cost) } : {}),
       ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
       failOpenOrders: request.headers.get("X-Wheel-Test-Fail-Open-Orders") === "1",
+      failStatusLookup: request.headers.get("X-Wheel-Test-Fail-Status") === "1",
+      fillOrders: request.headers.get("X-Wheel-Test-Fill-Orders") === "1",
+      ...(request.headers.get("X-Wheel-Test-Close-Symbol")
+        ? { closeSymbol: request.headers.get("X-Wheel-Test-Close-Symbol")! }
+        : {}),
       openOrdersDelayMs: Number(request.headers.get("X-Wheel-Test-Slow-Open-Orders") ?? 0),
     });
   }
@@ -661,6 +666,7 @@ async function handleApprove(
       missingEarnings: missing === "earnings",
       ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
       failOpenOrders: request.headers.get("X-Wheel-Test-Fail-Open-Orders") === "1",
+      failStatusLookup: request.headers.get("X-Wheel-Test-Fail-Status") === "1",
       openOrdersDelayMs: Number(request.headers.get("X-Wheel-Test-Slow-Open-Orders") ?? 0),
     });
   }

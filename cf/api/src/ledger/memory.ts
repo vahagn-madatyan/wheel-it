@@ -12,6 +12,7 @@ export interface LedgerEntry {
   symbol: string;
   intentType: string;
   qty: number;
+  filledQty?: number;
   notional: number;
   status: string;
   createdAt: Date;

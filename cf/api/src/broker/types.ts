@@ -55,6 +55,7 @@ export interface BrokerAdapter {
   ): Promise<BrokerOrder>;
   getPositions(): Promise<BrokerPosition[]>;
   getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null>;
+  getOrderByBrokerId(brokerOrderId: string): Promise<BrokerOrder | null>;
   getQuote(symbol: string): Promise<Quote>;
   getAccount(): Promise<BrokerAccount>;
   listContracts(underlying: string, right: "P" | "C"): Promise<string[]>;

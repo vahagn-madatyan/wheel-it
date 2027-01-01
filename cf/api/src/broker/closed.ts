@@ -27,6 +27,9 @@ export class FailClosedBrokerAdapter implements BrokerAdapter {
   async getOrderByClientId(): Promise<BrokerOrder | null> {
     this.refuse();
   }
+  async getOrderByBrokerId(): Promise<BrokerOrder | null> {
+    this.refuse();
+  }
   async getQuote(symbol: string): Promise<Quote> {
     return { symbol, bid: null, ask: null, timestamp: null, delta: null };
   }

@@ -27,6 +27,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   staleQuote = false;
   missingAccount = false;
   failOpenOrders = false;
+  failStatusLookup = false;
   openOrdersDelayMs = 0;
 
   constructor(readonly paper = true) {}
@@ -95,7 +96,43 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   }
 
   async getOrderByClientId(clientOrderId: string): Promise<BrokerOrder | null> {
+    if (this.failStatusLookup) {
+      throw new Error("order status failed: 503");
+    }
     return this.orders.get(clientOrderId) ?? null;
+  }
+
+  async getOrderByBrokerId(brokerOrderId: string): Promise<BrokerOrder | null> {
+    if (this.failStatusLookup) {
+      throw new Error("order status failed: 503");
+    }
+    return [...this.orders.values()].find((order) => order.brokerOrderId === brokerOrderId) ?? null;
+  }
+
+  fillOpenOrders(): void {
+    for (const order of this.orders.values()) {
+      if (["filled", "canceled", "cancelled", "expired", "rejected"].includes(order.status)) {
+        continue;
+      }
+      order.status = "filled";
+      order.filledQty = order.qty;
+      const existing = this.positions.find((pos) => pos.symbol === order.symbol);
+      const signed = order.side === "sell" ? -Math.abs(order.qty) : Math.abs(order.qty);
+      if (existing) {
+        existing.qty = Number(existing.qty) + signed;
+      } else {
+        this.positions.push({
+          symbol: order.symbol,
+          qty: signed,
+          assetClass: "us_option",
+          avgEntryPrice: 1.25,
+        });
+      }
+    }
+  }
+
+  closeHeldOption(symbol: string): void {
+    this.positions = this.positions.filter((pos) => pos.symbol !== symbol);
   }
 
   async getQuote(symbol: string): Promise<Quote> {
@@ -127,7 +164,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       await new Promise((resolve) => setTimeout(resolve, this.openOrdersDelayMs));
     }
     if (this.failOpenOrders) {
-      throw new Error("open orders unavailable; fail closed");
+      throw new Error("open orders failed: 503");
     }
     return [...this.orders.values()].filter(
       (order) =>
