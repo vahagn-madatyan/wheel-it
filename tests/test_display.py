@@ -4,7 +4,6 @@ import sys
 from io import StringIO
 from pathlib import Path
 
-import pytest
 from rich.console import Console
 
 # Ensure project root on path for imports

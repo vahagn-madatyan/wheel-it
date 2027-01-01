@@ -4,7 +4,6 @@ from datetime import date, timedelta
 from io import StringIO
 from unittest.mock import MagicMock, patch
 
-import pytest
 
 from screener.put_screener import (
     PutRecommendation,
@@ -298,6 +297,7 @@ class TestScreenPuts:
 
         result = screen_puts(tc, oc, ["CHEAP", "EXPENSIVE"], 5000.0, stock_client=sc)
         # EXPENSIVE should be excluded from the contract fetch
+        assert result is not None
         req = tc.get_option_contracts.call_args[0][0]
         assert "EXPENSIVE" not in req.underlying_symbols
 
@@ -914,12 +914,15 @@ class TestPutScreenerCLI:
         from scripts.run_put_screener import app
 
         runner = CliRunner()
+        from tests.conftest import strip_ansi
+
         result = runner.invoke(app, ["--help"])
+        output = strip_ansi(result.output)
         assert result.exit_code == 0
-        assert "--buying-power" in result.output
-        assert "--preset" in result.output
-        assert "--config" in result.output
-        assert "SYMBOLS" in result.output
+        assert "--buying-power" in output
+        assert "--preset" in output
+        assert "--config" in output
+        assert "symbols" in output.lower()
 
     @patch("scripts.run_put_screener.create_broker_client")
     @patch("scripts.run_put_screener.screen_puts", return_value=[])

@@ -1,7 +1,20 @@
+import os
+import re
 import pytest
 import shutil
 import tempfile
 from pathlib import Path
+
+# Rich ignores Console(width=...) when TERM=dumb; keep display tests stable.
+os.environ.setdefault("COLUMNS", "200")
+if os.environ.get("TERM", "") in {"", "dumb"}:
+    os.environ["TERM"] = "xterm-256color"
+
+_ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def strip_ansi(text: str) -> str:
+    return _ANSI.sub("", text)
 
 
 @pytest.fixture

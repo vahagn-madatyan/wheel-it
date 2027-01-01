@@ -12,7 +12,7 @@ Covers:
 """
 
 from datetime import date, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pandas as pd
@@ -20,13 +20,12 @@ import pytest
 import yaml
 from pathlib import Path
 
-from models.screened_stock import FilterResult, ScreenedStock
+from models.screened_stock import ScreenedStock
 from screener.config_loader import (
     EarningsConfig,
     ScreenerConfig,
     TechnicalsConfig,
     load_config,
-    load_preset,
 )
 from screener.pipeline import (
     compute_hv_percentile,

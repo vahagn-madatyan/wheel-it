@@ -8,11 +8,8 @@ from pydantic import ValidationError
 
 from models.screened_stock import FilterResult, ScreenedStock
 from screener.config_loader import (
-    FundamentalsConfig,
     OptionsConfig,
     ScreenerConfig,
-    SectorsConfig,
-    TechnicalsConfig,
     deep_merge,
     format_validation_errors,
     load_config,

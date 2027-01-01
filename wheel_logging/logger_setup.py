@@ -2,6 +2,7 @@ import logging
 import sys
 from pathlib import Path
 
+
 def setup_logger(log_file="logs/run.log", level="INFO", to_file=False):
     logger = logging.getLogger("strategy")
     logger.setLevel(getattr(logging, level.upper()))

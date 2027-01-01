@@ -7,6 +7,7 @@ from typer.testing import CliRunner
 
 from screener.config_loader import ScreenerConfig
 from scripts.run_screener import app
+from tests.conftest import strip_ansi
 
 runner = CliRunner()
 
@@ -22,12 +23,13 @@ def _raise_validation_error(*a, **kw):
 def test_screener_help():
     """--help exits 0 and shows all options."""
     result = runner.invoke(app, ["--help"])
+    output = strip_ansi(result.output)
     assert result.exit_code == 0
-    assert "Screen stocks" in result.output
-    assert "--update-symbols" in result.output
-    assert "--verbose" in result.output
-    assert "--preset" in result.output
-    assert "--config" in result.output
+    assert "Screen stocks" in output
+    assert "--update-symbols" in output
+    assert "--verbose" in output
+    assert "--preset" in output
+    assert "--config" in output
 
 
 @patch("scripts.run_screener.load_config")
@@ -137,8 +139,9 @@ def test_config_error_shows_panel(mock_load_config):
 def test_help_includes_top_n():
     """--help lists the --top-n option."""
     result = runner.invoke(app, ["--help"])
+    output = strip_ansi(result.output)
     assert result.exit_code == 0
-    assert "--top-n" in result.output
+    assert "--top-n" in output
 
 
 @patch("scripts.run_screener.load_config")

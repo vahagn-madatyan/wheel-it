@@ -2,7 +2,13 @@
 
 import logging as stdlib_logging
 
-from config.credentials import ALPACA_API_KEY, ALPACA_SECRET_KEY, IS_PAPER
+from config.credentials import (
+    ALPACA_API_KEY,
+    ALPACA_SECRET_KEY,
+    IS_PAPER,
+    LIVE_TRADING_OPT_IN,
+)
+from core.broker.alpaca import LiveTradingDisabled
 from core.broker_client import BrokerClient
 
 logger = stdlib_logging.getLogger(__name__)
@@ -26,6 +32,18 @@ def require_alpaca_credentials() -> tuple[str, str, bool]:
 
 
 def create_broker_client() -> BrokerClient:
-    """Create BrokerClient with validated credentials."""
+    """Create BrokerClient with validated credentials.
+
+    Live mode is refused unless ``LIVE_TRADING_OPT_IN`` is explicitly true.
+    """
     key, secret, paper = require_alpaca_credentials()
-    return BrokerClient(api_key=key, secret_key=secret, paper=paper)
+    if not paper and not LIVE_TRADING_OPT_IN:
+        raise LiveTradingDisabled(
+            "Live Alpaca trading requires an explicit per-account opt-in."
+        )
+    return BrokerClient(
+        api_key=key,
+        secret_key=secret,
+        paper=paper,
+        live_opt_in=LIVE_TRADING_OPT_IN,
+    )

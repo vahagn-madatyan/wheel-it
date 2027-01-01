@@ -13,8 +13,6 @@ import pytest
 import pytest_asyncio
 
 from apps.api.main import app
-from apps.api.services.auth import get_current_user
-from apps.api.tests.conftest import TEST_USER_ID
 
 
 # ---------------------------------------------------------------------------

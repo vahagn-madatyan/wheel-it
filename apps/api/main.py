@@ -16,8 +16,10 @@ from fastapi.responses import JSONResponse
 from apps.api.services.task_store import TaskStore, periodic_cleanup
 from apps.api.services.rate_limiter import RateLimiter
 from apps.api.routers import keys, screen, positions
+from core.secrets import install_redacting_filter
 
 logger = logging.getLogger(__name__)
+install_redacting_filter(logging.getLogger())
 
 
 @asynccontextmanager

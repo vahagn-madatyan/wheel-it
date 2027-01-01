@@ -1,7 +1,6 @@
 """Tests for Finnhub API key loading in config/credentials.py."""
 
 import importlib
-import os
 
 import pytest
 
