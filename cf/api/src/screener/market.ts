@@ -1,7 +1,11 @@
 import type { StockResult } from "./types";
 import type { ChainQuoteInput } from "./chain";
 import type { ScreenMarketData } from "./run";
-import { ScreenDataMissing } from "./run";
+import type {
+  EarningsCalendarSource,
+  OptionsMarketSource,
+  StockReferenceSource,
+} from "./sources";
 
 const LOCAL_STOCKS: Record<string, StockResult> = {
   AAPL: stock("AAPL", "Apple Inc.", 178.4, 42, 1.2, 2.1e12, 28, 0.55, 22, 190, 164),
@@ -121,124 +125,30 @@ export class FakeScreenMarket implements ScreenMarketData {
   }
 }
 
-export class AlpacaScreenMarket implements ScreenMarketData {
+export class CompositeScreenMarket implements ScreenMarketData {
   constructor(
-    private readonly tradingBase: string,
-    private readonly dataBase: string,
-    private readonly headers: Record<string, string>,
-    private readonly finnhubKey?: string,
+    private readonly stocks: StockReferenceSource,
+    private readonly options: OptionsMarketSource,
+    private readonly earnings: EarningsCalendarSource,
   ) {}
 
-  async getStock(symbol: string): Promise<StockResult | null> {
-    const response = await fetch(
-      `${this.dataBase.replace(/\/$/, "")}/v2/stocks/${encodeURIComponent(symbol)}/snapshot?feed=iex`,
-      { headers: this.headers },
-    );
-    if (!response.ok) {
-      throw new ScreenDataMissing(`stock snapshot failed for ${symbol}; fail closed`);
-    }
-    const body = (await response.json()) as {
-      latestTrade?: { p?: number };
-      dailyBar?: { c?: number; h?: number; l?: number; v?: number };
-      prevDailyBar?: { c?: number };
-    };
-    const price = Number(body.latestTrade?.p ?? body.dailyBar?.c ?? 0);
-    if (!(price > 0)) return null;
-    return {
-      symbol,
-      name: symbol,
-      price,
-      prevClose: Number(body.prevDailyBar?.c ?? price),
-      dayChange: 0,
-      dayHigh: Number(body.dailyBar?.h ?? price),
-      dayLow: Number(body.dailyBar?.l ?? price),
-      marketCap: 0,
-      pe: null,
-      forwardPE: null,
-      beta: null,
-      dividendYield: 0,
-      avgVolume: Number(body.dailyBar?.v ?? 0) / 1_000_000,
-      avgVolume3M: 0,
-      twoHundredDayAvg: 0,
-      fiftyTwoWeekHigh: 0,
-      fiftyTwoWeekLow: 0,
-      fiftyTwoWeekHighDate: "",
-      fiftyTwoWeekLowDate: "",
-      roe: null,
-      revenueGrowth: null,
-      netMargin: null,
-      currentRatio: null,
-      debtToEquity: null,
-      source: "alpaca-iex",
-    };
+  getStock(symbol: string): Promise<StockResult | null> {
+    return this.stocks.getStock(symbol);
   }
 
-  async getExpirations(symbol: string): Promise<string[]> {
-    const response = await fetch(
-      `${this.tradingBase.replace(/\/$/, "")}/v2/options/contracts?underlying_symbols=${encodeURIComponent(symbol)}&status=active&limit=100`,
-      { headers: this.headers },
-    );
-    if (!response.ok) {
-      throw new ScreenDataMissing(`option contracts failed for ${symbol}; fail closed`);
-    }
-    const body = (await response.json()) as {
-      option_contracts?: Array<{ expiration_date?: string }>;
-    };
-    return [...new Set((body.option_contracts ?? []).map((row) => String(row.expiration_date ?? "")).filter(Boolean))].sort();
+  getExpirations(symbol: string): Promise<string[]> {
+    return this.options.getExpirations(symbol);
   }
 
-  async getChainQuotes(
+  getChainQuotes(
     symbol: string,
     expiry: string,
     right: "P" | "C",
   ): Promise<ChainQuoteInput[]> {
-    const response = await fetch(
-      `${this.dataBase.replace(/\/$/, "")}/v1beta1/options/snapshots/${encodeURIComponent(symbol)}?feed=indicative&type=${right === "P" ? "put" : "call"}&expiration_date=${expiry}&limit=100`,
-      { headers: this.headers },
-    );
-    if (!response.ok) {
-      throw new ScreenDataMissing(`option snapshots failed for ${symbol}; fail closed`);
-    }
-    const body = (await response.json()) as {
-      snapshots?: Record<
-        string,
-        {
-          latestQuote?: { bp?: number; ap?: number };
-          greeks?: { delta?: number };
-          impliedVolatility?: number;
-        }
-      >;
-    };
-    return Object.entries(body.snapshots ?? {}).map(([occSymbol, snap]) => ({
-      symbol: occSymbol,
-      bid: Number(snap.latestQuote?.bp ?? 0),
-      ask: Number(snap.latestQuote?.ap ?? 0),
-      delta: snap.greeks?.delta ?? null,
-      iv: snap.impliedVolatility ?? null,
-      oi: 0,
-      volume: 0,
-      last: Number(snap.latestQuote?.bp ?? 0),
-    }));
+    return this.options.getChainQuotes(symbol, expiry, right);
   }
 
-  async getEarnings(symbol: string): Promise<{ date: string; daysAway: number } | null> {
-    if (!this.finnhubKey) return null;
-    const from = new Date().toISOString().slice(0, 10);
-    const to = new Date(Date.now() + 60 * 86400000).toISOString().slice(0, 10);
-    const response = await fetch(
-      `https://finnhub.io/api/v1/calendar/earnings?from=${from}&to=${to}&symbol=${encodeURIComponent(symbol)}&token=${encodeURIComponent(this.finnhubKey)}`,
-    );
-    if (!response.ok) return null;
-    const body = (await response.json()) as {
-      earningsCalendar?: Array<{ date?: string; symbol?: string }>;
-    };
-    const row = (body.earningsCalendar ?? []).find(
-      (item) => (item.symbol ?? "").toUpperCase() === symbol.toUpperCase(),
-    );
-    if (!row?.date) return null;
-    const daysAway = Math.round(
-      (Date.parse(`${row.date}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86400000,
-    );
-    return { date: row.date, daysAway };
+  getEarnings(symbol: string): Promise<{ date: string; daysAway: number } | null> {
+    return this.earnings.getEarnings(symbol);
   }
 }

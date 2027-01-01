@@ -22,6 +22,8 @@ Beta connection path: paper API keys in Settings (`POST /api/keys/alpaca` with `
 
 The market calendar uses the dedicated Worker secrets `ALPACA_CALENDAR_KEY_ID` and `ALPACA_CALENDAR_SECRET`. `.dev.vars.example` lists placeholders only.
 
+Production screening uses free-tier sources only. Massive (`MASSIVE_API_KEY`) supplies stock reference data and daily aggregates from `api.massive.com`. Alpaca's free indicative options feed supplies chains, greeks, and quotes with the user's paper key. Finnhub (`FINNHUB_API_KEY`, or a Finnhub key stored in Settings) supplies earnings. Massive free-plan calls are cached in D1 and limited to 5 requests per minute. Missing or rate-limited data fails closed with a message in the Screener. Local and test runs keep the fake market adapters. The screener never calls Massive `/v3/snapshot/options` or other paid snapshot endpoints.
+
 Cloudflare Access allowlisting for the beta is a single email configured in Access, outside this repository. Do not hardcode that email in code.
 
 Do not commit `.dev.vars`. The example KEK is a local placeholder, not a production secret.

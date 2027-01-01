@@ -103,6 +103,9 @@ export default function ScreenerPage() {
   return (
     <div className="space-y-4" data-testid="screener">
       <h1 className="text-2xl font-semibold">Screener</h1>
+      <p className="text-sm text-muted-foreground">
+        Missing or rate-limited market data stops the screen. Retry after a minute if a free-tier limit is hit.
+      </p>
       <div className="flex gap-2">
         <Button variant={mode === "puts" ? "primary" : "secondary"} onClick={() => setMode("puts")}>Puts</Button>
         <Button variant={mode === "calls" ? "primary" : "secondary"} onClick={() => setMode("calls")}>Covered calls</Button>

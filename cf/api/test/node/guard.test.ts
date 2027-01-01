@@ -102,6 +102,21 @@ describe("production wiring and broker bypass", () => {
     }
   });
 
+  it("keeps production screening on free Massive, Alpaca indicative, and Finnhub sources", () => {
+    const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
+    const massive = readFileSync(join(ROOT, "src/screener/massive.ts"), "utf8");
+    const options = readFileSync(join(ROOT, "src/screener/alpaca-options.ts"), "utf8");
+    expect(index).toContain("MASSIVE_API_KEY");
+    expect(index).toContain("FakeScreenMarket");
+    expect(index).toContain('env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local"');
+    expect(massive).toContain("https://api.massive.com");
+    expect(massive).toContain("/v3/reference/tickers/");
+    expect(massive).toContain("/v2/aggs/ticker/");
+    expect(massive).not.toContain("/v3/snapshot/options");
+    expect(options).toContain("feed=indicative");
+    expect(options).not.toContain("/v3/snapshot/options");
+  });
+
   it("does not hardcode account balances", () => {
     const index = readFileSync(join(ROOT, "src/index.ts"), "utf8");
     const account = index.slice(index.indexOf("async function handleAccount"));

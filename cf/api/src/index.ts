@@ -14,7 +14,11 @@ import { loadAlpacaCalendar } from "./calendar/market";
 import { installLocalCalendar } from "./calendar/local";
 import { rejectCrossOriginMutation } from "./http/origin";
 import { confirmAccountBudget } from "./db/users";
-import { FakeScreenMarket, AlpacaScreenMarket } from "./screener/market";
+import { CompositeScreenMarket, FakeScreenMarket } from "./screener/market";
+import { MassiveStockSource } from "./screener/massive";
+import { AlpacaOptionsSource } from "./screener/alpaca-options";
+import { FinnhubEarningsSource } from "./screener/finnhub";
+import { D1MarketCache, D1MassiveRateLimiter } from "./screener/sources";
 import { PaperVerifyError, verifyAlpacaPaperKeys } from "./keys/verify";
 import { runCallScreen, runPutScreen, ScreenDataMissing } from "./screener/run";
 import { DEFAULT_RISK_CONFIG } from "./risk/config";
@@ -1263,44 +1267,76 @@ async function seedLocalKeys(env: Env, userId: string): Promise<void> {
     .run();
 }
 
-async function screenMarket(env: Env, userId: string, now: Date) {
-  if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") {
-    return new FakeScreenMarket(() => now);
-  }
-  const row = await env.DB.prepare(
-    "SELECT encrypted_value, encrypted_dek, nonce, dek_nonce, key_name FROM api_keys WHERE user_id = ? AND provider = 'alpaca' LIMIT 1",
+async function decryptStoredKeys(
+  env: Env,
+  userId: string,
+  provider: string,
+): Promise<Record<string, string>> {
+  const rows = await env.DB.prepare(
+    "SELECT key_name, encrypted_value, encrypted_dek, nonce, dek_nonce FROM api_keys WHERE user_id = ? AND provider = ?",
   )
-    .bind(userId)
-    .first<{
+    .bind(userId, provider)
+    .all<{
+      key_name: string;
       encrypted_value: string;
       encrypted_dek: string;
       nonce: string;
       dek_nonce: string;
-      key_name: string;
     }>();
-  if (!row) {
+  const decrypted: Record<string, string> = {};
+  for (const row of rows.results ?? []) {
+    decrypted[row.key_name] = await decryptSecret(
+      {
+        encryptedValue: b64ToBytes(row.encrypted_value),
+        encryptedDek: b64ToBytes(row.encrypted_dek),
+        nonce: b64ToBytes(row.nonce),
+        dekNonce: b64ToBytes(row.dek_nonce),
+      },
+      env.WHEEL_TOKEN_KEK,
+    );
+  }
+  return decrypted;
+}
+
+async function screenMarket(env: Env, userId: string, now: Date) {
+  if (env.ENVIRONMENT === "test" || env.ENVIRONMENT === "local") {
+    return new FakeScreenMarket(() => now);
+  }
+  const alpaca = await decryptStoredKeys(env, userId, "alpaca");
+  const headers: Record<string, string> | null = alpaca.oauth_token
+    ? { Authorization: `Bearer ${alpaca.oauth_token}` }
+    : alpaca.api_key && alpaca.secret_key
+      ? {
+          "APCA-API-KEY-ID": alpaca.api_key,
+          "APCA-API-SECRET-KEY": alpaca.secret_key,
+        }
+      : null;
+  if (!headers) {
     throw new ScreenDataMissing("broker keys not configured; fail closed");
   }
-  const secret = await decryptSecret(
-    {
-      encryptedValue: b64ToBytes(row.encrypted_value),
-      encryptedDek: b64ToBytes(row.encrypted_dek),
-      nonce: b64ToBytes(row.nonce),
-      dekNonce: b64ToBytes(row.dek_nonce),
-    },
-    env.WHEEL_TOKEN_KEK,
-  );
-  const headers: Record<string, string> =
-    row.key_name === "oauth_token"
-      ? { Authorization: `Bearer ${secret}` }
-      : {
-          "APCA-API-KEY-ID": secret,
-          "APCA-API-SECRET-KEY": "",
-        };
-  return new AlpacaScreenMarket(
-    env.ALPACA_TRADING_BASE_URL,
-    env.ALPACA_DATA_BASE_URL,
-    headers,
-    env.FINNHUB_API_KEY,
+  const finnhubUser = await decryptStoredKeys(env, userId, "finnhub");
+  const cache = new D1MarketCache(env.DB);
+  return new CompositeScreenMarket(
+    new MassiveStockSource(
+      env.MASSIVE_API_KEY,
+      cache,
+      new D1MassiveRateLimiter(env.DB),
+      fetch,
+      () => now,
+    ),
+    new AlpacaOptionsSource(
+      env.ALPACA_TRADING_BASE_URL,
+      env.ALPACA_DATA_BASE_URL,
+      headers,
+      cache,
+      fetch,
+      () => now,
+    ),
+    new FinnhubEarningsSource(
+      env.FINNHUB_API_KEY || finnhubUser.api_key,
+      cache,
+      fetch,
+      () => now,
+    ),
   );
 }
