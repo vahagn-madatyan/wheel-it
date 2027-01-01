@@ -43,6 +43,10 @@ vendor/
 coverage/
 artifacts/
 apps/web/.env.local
+cf/**/.dev.vars
+cf/**/.wrangler/
+cf/**/dist/
+.dev.vars
 .cache/
 tmp/
 

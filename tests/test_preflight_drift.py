@@ -13,6 +13,11 @@ def test_ci_manifest_order_is_stable():
         "typecheck",
         "test",
         "build",
+        "cf-install",
+        "cf-lint",
+        "cf-typecheck",
+        "cf-test",
+        "cf-build",
         "secret-scan",
         "gitleaks",
     ]

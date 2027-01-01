@@ -74,6 +74,8 @@ def main() -> int:
         # Multi-line install blocks are setup, not checks.
         if "uv pip install" in command:
             continue
+        if normalized.startswith("corepack enable"):
+            continue
         errors.append(f"ci.yml runs a command that preflight does not share: {normalized}")
 
     makefile_targets = {
@@ -82,6 +84,10 @@ def main() -> int:
         "test": "pytest",
         "build": "-m build",
         "secret-scan": "scripts/secret_scan.py",
+        "cf-lint": "pnpm lint",
+        "cf-typecheck": "pnpm typecheck",
+        "cf-test": "pnpm test",
+        "cf-build": "pnpm build",
     }
     for step in CI_STEPS:
         joined = " ".join(step.argv)
@@ -103,6 +109,11 @@ def main() -> int:
         "typecheck",
         "test",
         "build",
+        "cf-install",
+        "cf-lint",
+        "cf-typecheck",
+        "cf-test",
+        "cf-build",
         "secret-scan",
         "gitleaks",
     ]

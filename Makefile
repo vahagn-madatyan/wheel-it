@@ -5,7 +5,7 @@
 PYTHON ?= python
 UV ?= uv
 
-.PHONY: preflight lint typecheck test build secret-scan install drift-check
+.PHONY: preflight lint typecheck test build secret-scan install drift-check cf-lint cf-typecheck cf-test cf-build
 
 install:
 	$(UV) pip install -e .
@@ -25,6 +25,18 @@ test:
 
 build:
 	$(PYTHON) -m build
+
+cf-lint:
+	cd cf && pnpm lint
+
+cf-typecheck:
+	cd cf && pnpm typecheck
+
+cf-test:
+	cd cf && pnpm test
+
+cf-build:
+	cd cf && pnpm build
 
 secret-scan:
 	$(PYTHON) scripts/secret_scan.py

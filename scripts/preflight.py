@@ -55,9 +55,10 @@ def main() -> int:
         env = os.environ.copy()
         env.update(dict(step.env))
         step_started = time.perf_counter()
+        cwd = ROOT / step.cwd if step.cwd else ROOT
         completed = subprocess.run(
             list(step.argv),
-            cwd=ROOT,
+            cwd=cwd,
             env=env,
             check=False,
         )

@@ -29,6 +29,7 @@ SKIP_DIRS = {
 SKIP_FILES = {
     "uv.lock",
     "package-lock.json",
+    "pnpm-lock.yaml",
 }
 
 PATTERNS = [

@@ -1,0 +1,14 @@
+{
+  "name": "@wheel-it/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "tsc --noEmit --pretty false",
+    "typecheck": "tsc --noEmit --pretty false",
+    "test": "node -e \"console.log('web scaffold: no tests yet')\"",
+    "build": "node -e \"console.log('web scaffold: OpenNext build deferred')\""
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}
