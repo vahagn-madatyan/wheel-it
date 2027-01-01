@@ -134,7 +134,6 @@ export default {
 
   async scheduled(_controller: ScheduledController, env: Env): Promise<void> {
     assertPaperOnlyBoot(env);
-    const now = new Date();
     await refreshCalendar(env);
     const accounts = await env.DB.prepare(
       "SELECT user_id, account_id FROM account_settings",
@@ -146,8 +145,9 @@ export default {
       const stub = env.TRADING_ACCOUNT.get(id) as DurableObjectStub<
         import("./durable/TradingAccount").TradingAccount
       >;
-      await stub.submitApprovedOrders(now.toISOString());
-      await stub.reconcile(now.toISOString());
+      const nowIso = await stub.currentTimeIso();
+      await stub.submitApprovedOrders(nowIso);
+      await stub.reconcile(nowIso);
     }
   },
 } satisfies ExportedHandler<Env>;
@@ -699,6 +699,20 @@ async function handleApprove(
       approvalId,
       nowIso: now.toISOString(),
     });
+    if (submitted.status === "rejected") {
+      const reasons = submitted.reasons ?? [];
+      return json(
+        {
+          error:
+            reasons.join("; ") ||
+            "submit refused because another order on this underlying is still open",
+          status: "rejected",
+          approval_id: approvalId,
+          reasons,
+        },
+        409,
+      );
+    }
     return json({
       status: submitted.status,
       approval_id: approvalId,

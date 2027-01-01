@@ -7,6 +7,7 @@ export interface BrokerOrder {
   side: string;
   status: string;
   submittedAt: Date;
+  filledAt?: Date | null;
   orderType: string;
   limitPrice?: number | null;
 }

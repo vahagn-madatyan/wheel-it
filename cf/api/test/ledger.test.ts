@@ -48,6 +48,18 @@ describe("ledger", () => {
     expect(again.brokerOrderId).toBe("broker-1");
   });
 
+  it("records filledAt through markStatus", () => {
+    const ledger = new OrderLedger();
+    ledger.reserve(entry());
+    ledger.markStatus("user-a", "cid-1", "approved", "pending_approval");
+    ledger.markStatus("user-a", "cid-1", "submitting", "approved");
+    ledger.markSubmitted("user-a", "cid-1", "broker-1");
+    const filledAt = new Date("2026-06-15T15:30:00Z");
+    ledger.markStatus("user-a", "cid-1", "filled", undefined, filledAt);
+    expect(ledger.get("user-a", "cid-1")?.filledAt?.toISOString()).toBe(filledAt.toISOString());
+    expect(ledger.get("user-a", "cid-1")?.status).toBe("filled");
+  });
+
   it("refuses an illegal status transition", () => {
     const ledger = new OrderLedger();
     ledger.reserve(entry());

@@ -115,6 +115,7 @@ export class FakeBrokerAdapter implements BrokerAdapter {
       }
       order.status = "filled";
       order.filledQty = order.qty;
+      order.filledAt = new Date();
       const existing = this.positions.find((pos) => pos.symbol === order.symbol);
       const signed = order.side === "sell" ? -Math.abs(order.qty) : Math.abs(order.qty);
       if (existing) {

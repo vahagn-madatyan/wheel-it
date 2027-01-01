@@ -114,8 +114,7 @@ export class OrderLedger {
     if (entry.status === "submitted") {
       return entry;
     }
-    assertLedgerTransition(entry.status, "submitted");
-    entry.status = "submitted";
+    this.markStatus(userId, clientOrderId, "submitted");
     entry.brokerOrderId = brokerOrderId;
     entry.submittedAt = submittedAt;
     return entry;

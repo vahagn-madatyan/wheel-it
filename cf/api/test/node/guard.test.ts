@@ -80,21 +80,25 @@ describe("production wiring and broker bypass", () => {
     expect(scheduled).toContain("assertPaperOnlyBoot");
   });
 
-  it("writes ledger status only through markStatus or markSubmitted", () => {
+  it("writes ledger status only through markStatus", () => {
+    const srcRoot = join(ROOT, "src");
     const files = [
-      "src/gateway/orderGateway.ts",
-      "src/durable/TradingAccount.ts",
-      "src/index.ts",
-      "src/sources.ts",
+      "gateway/orderGateway.ts",
+      "durable/TradingAccount.ts",
+      "index.ts",
+      "sources.ts",
+      "ledger/memory.ts",
     ];
     for (const file of files) {
-      const source = readFileSync(join(ROOT, file), "utf8");
-      expect(source, file).not.toMatch(/reserved\.entry\.status\s*=(?!=)/);
-      expect(source, file).not.toMatch(/entry\.status\s*=(?!=)/);
+      const source = readFileSync(join(srcRoot, file), "utf8");
+      const writes = source.match(/(?:reserved\.)?entry\.status\s*=(?!=)/g) ?? [];
+      if (file === "ledger/memory.ts") {
+        expect(writes).toEqual(["entry.status ="]);
+        expect(source).toContain("this.markStatus(userId, clientOrderId, \"submitted\")");
+      } else {
+        expect(writes, file).toEqual([]);
+      }
     }
-    const ledger = readFileSync(join(ROOT, "src/ledger/memory.ts"), "utf8");
-    expect(ledger).toContain("markStatus(");
-    expect(ledger).toContain("entry.status = status");
   });
 
   it("does not hardcode account balances", () => {

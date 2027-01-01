@@ -115,6 +115,7 @@ describe("exposure invariant across paths", () => {
             `https://example.com/api/approvals/${pending.approval_id}/approve`,
             { method: "POST", headers: headers(userId) },
           );
+          expect(submitted.status).toBe(409);
           expect(((await submitted.json()) as { status: string }).status).toBe("rejected");
           return;
         }
@@ -130,9 +131,8 @@ describe("exposure invariant across paths", () => {
         const listed = (await orders.json()) as {
           orders: Array<{ status: string; symbol: string }>;
         };
-        const candidate = listed.orders.find(
-          (row) => row.symbol === "AAPL260717P00050000" && row.status !== "rejected",
-        );
+        const candidate = listed.orders.find((row) => row.symbol === "AAPL260717P00050000");
+        expect(candidate).toBeTruthy();
         expect(["submitted", "accepted", "partially_filled"]).not.toContain(candidate?.status);
       });
     }

@@ -163,6 +163,7 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
       side: String(row.side ?? ""),
       status: String(row.status ?? ""),
       submittedAt: new Date(),
+      filledAt: row.filled_at ? new Date(String(row.filled_at)) : null,
       orderType: String(row.type ?? "limit"),
       limitPrice: row.limit_price == null ? null : Number(row.limit_price),
     }));
@@ -237,6 +238,7 @@ export class AlpacaBrokerAdapter implements BrokerAdapter {
       side: String(body.side ?? ""),
       status: String(body.status ?? ""),
       submittedAt: new Date(),
+      filledAt: body.filled_at ? new Date(String(body.filled_at)) : null,
       orderType: String(body.type ?? "limit"),
       limitPrice: body.limit_price == null ? null : Number(body.limit_price),
     };

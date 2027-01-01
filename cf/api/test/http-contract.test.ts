@@ -403,6 +403,54 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     expect(rejected).toHaveLength(1);
   });
 
+  it("fails safe when two approved siblings share one underlying", async () => {
+    const queued = await queue("sibling-fail-safe");
+    const pending = (await queued.json()) as { approval_id: string };
+    await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("sibling-fail-safe", { "X-Wheel-Test-Defer-Submit": "1" }),
+      },
+    );
+    const kill = await SELF.fetch("https://example.com/api/kill-switch", {
+      headers: headers("sibling-fail-safe"),
+    });
+    const accountId = ((await kill.json()) as { accounts: Array<{ account_id: string }> })
+      .accounts[0]?.account_id;
+    const bindings = env as unknown as Env;
+    const stub = bindings.TRADING_ACCOUNT.get(
+      bindings.TRADING_ACCOUNT.idFromName(`sibling-fail-safe:${accountId}`),
+    );
+    const secondId = await stub.seedApprovedForTest({
+      userId: "sibling-fail-safe",
+      accountId: accountId!,
+      symbol: "AAPL260717P00055000",
+      nowIso: NOW,
+    });
+    const first = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      { method: "POST", headers: headers("sibling-fail-safe") },
+    );
+    const second = await SELF.fetch(
+      `https://example.com/api/approvals/${secondId}/approve`,
+      { method: "POST", headers: headers("sibling-fail-safe") },
+    );
+    expect(first.status).toBe(409);
+    expect(second.status).toBe(409);
+    const firstBody = (await first.json()) as { error: string };
+    const secondBody = (await second.json()) as { error: string };
+    expect(firstBody.error).toMatch(/max contracts|daily notional|still open/);
+    expect(secondBody.error).toMatch(/max contracts|daily notional|still open/);
+    const orders = await SELF.fetch("https://example.com/api/orders", {
+      headers: headers("sibling-fail-safe"),
+    });
+    const listed = (await orders.json()) as {
+      orders: Array<{ status: string; brokerOrderId?: string | null }>;
+    };
+    expect(listed.orders.filter((row) => row.brokerOrderId).length).toBe(0);
+  });
+
   it("allows only one of two different approved proposals to submit", async () => {
     const queued = await queue("concurrent-submit");
     const pending = (await queued.json()) as { approval_id: string };
@@ -440,9 +488,20 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
       }),
     ]);
     const submitBodies = await Promise.all(
-      submits.map(async (row) => (await row.json()) as { status: string }),
+      submits.map(async (row) => ({
+        http: row.status,
+        body: (await row.json()) as { status?: string; error?: string; reasons?: string[] },
+      })),
     );
-    expect(submitBodies.filter((row) => row.status === "submitted")).toHaveLength(0);
+    expect(submitBodies.filter((row) => row.body.status === "submitted")).toHaveLength(0);
+    expect(submitBodies.every((row) => row.http === 409)).toBe(true);
+    expect(
+      submitBodies.every((row) =>
+        `${row.body.error ?? ""} ${(row.body.reasons ?? []).join(" ")}`.match(
+          /max contracts|daily notional|still open/,
+        ),
+      ),
+    ).toBe(true);
     const orders = await SELF.fetch("https://example.com/api/orders", {
       headers: headers("concurrent-submit"),
     });
@@ -471,6 +530,9 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     });
     const listed = (await orders.json()) as { orders: Array<{ status: string }> };
     expect(listed.orders.some((row) => row.status === "filled")).toBe(true);
+    expect(
+      listed.orders.some((row) => row.status === "filled" && Boolean((row as { filledAt?: string }).filledAt)),
+    ).toBe(true);
   });
 
   it("allows a new proposal after the filled position closes", async () => {

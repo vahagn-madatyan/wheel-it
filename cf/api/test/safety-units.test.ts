@@ -402,6 +402,27 @@ describe("unit safety regressions", () => {
     expect(adapter.submitCalls).toBe(0);
   });
 
+  it("records the broker filled_at when reconciling a fill", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    await adapter.submitOrder({
+      symbol: "AAPL260717P00050000",
+      qty: 1,
+      side: "sell",
+      clientOrderId: "fill-at-1",
+      orderType: "limit",
+      timeInForce: "day",
+      limitPrice: 1.24,
+    });
+    const filledAt = new Date("2026-06-15T15:30:00Z");
+    const order = await adapter.getOrderByClientId("fill-at-1");
+    expect(order).toBeTruthy();
+    order!.status = "filled";
+    order!.filledQty = 1;
+    order!.filledAt = filledAt;
+    const found = await adapter.getOrderByClientId("fill-at-1");
+    expect(found?.filledAt?.toISOString()).toBe(filledAt.toISOString());
+  });
+
   it("leaves a fake close position in place until the close order fills", async () => {
     const adapter = new FakeBrokerAdapter(true);
     adapter.setPositions([

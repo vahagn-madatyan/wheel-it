@@ -563,6 +563,10 @@ export class TradingAccount extends DurableObject<Env> {
     }
   }
 
+  async currentTimeIso(): Promise<string> {
+    return this.clock().toISOString();
+  }
+
   private clock(nowIso?: string): Date {
     if (this.env.ENVIRONMENT === "test" && this.testNowIso) {
       return new Date(this.testNowIso);
@@ -684,7 +688,7 @@ export class TradingAccount extends DurableObject<Env> {
             entry.clientOrderId,
             next,
             undefined,
-            this.clock(),
+            found.filledAt ?? this.clock(),
           );
         } catch {
           // Keep the prior status so exposure stays counted.
