@@ -19,6 +19,12 @@ from datetime import datetime, timezone
 import asyncpg
 
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
+from apps.api.services.proposals import (
+    CLOSE_INTENTS,
+    ProposalError,
+    held_position,
+    require_opening_right,
+)
 from apps.api.services.trading import (
     MissingRiskInput,
     broker_context,
@@ -39,6 +45,17 @@ def _payload(raw):
     if isinstance(raw, str):
         return json.loads(raw)
     return raw
+
+
+def _assert_submit_still_valid(intent, positions) -> None:
+    if intent.intent_type in CLOSE_INTENTS:
+        if not held_position(positions, intent.symbol):
+            raise ProposalError(
+                f"close target {intent.symbol} is no longer held"
+            )
+        return
+    if intent.intent_type in {"sell_put", "sell_call"}:
+        require_opening_right(intent.intent_type, intent.symbol)
 
 
 async def reconcile_on_startup(pool: asyncpg.Pool) -> int:
@@ -106,6 +123,19 @@ async def submit_approved(pool: asyncpg.Pool) -> int:
             context.contracts_on_symbol = contracts_on_symbol(
                 positions, intent.underlying
             )
+            try:
+                _assert_submit_still_valid(intent, positions)
+            except ProposalError as exc:
+                logger.warning("worker refused submit: %s", exc)
+                gateway = await load_gateway(conn, user_id, api_key, secret_key)
+                gateway.ledger.mark_status(
+                    user_id, intent.idempotency_key, "rejected"
+                )
+                entry = gateway.ledger.get(user_id, intent.idempotency_key)
+                if entry is not None:
+                    entry.reject_reasons = [str(exc)]
+                await persist_gateway(conn, user_id, gateway, intent)
+                continue
             gateway = await load_gateway(conn, user_id, api_key, secret_key)
             try:
                 result = gateway.submit_approved_order(

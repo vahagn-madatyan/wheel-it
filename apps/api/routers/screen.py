@@ -23,6 +23,7 @@ from apps.api.services.clients import LiveEndpointRefused, create_alpaca_clients
 from apps.api.services.database import get_db
 from apps.api.services.key_retrieval import retrieve_alpaca_keys
 from apps.api.services.rate_limiter import RateLimiter, get_rate_limiter
+from apps.api.services.proposals import ProposalError, build_opening_proposal
 from apps.api.services.task_store import TaskStatus
 
 from screener.config_loader import ScreenerConfig, load_preset
@@ -37,6 +38,27 @@ router = APIRouter(prefix="/api/screen", tags=["screening"])
 def _get_task_store(request: Request):
     """Retrieve the shared TaskStore from app state."""
     return request.app.state.task_store
+
+
+def _attach_opening_proposals(store, user_id: str, intent_type: str, results, positions):
+    attached = []
+    for row in results:
+        item = dict(row)
+        try:
+            proposal = build_opening_proposal(
+                user_id=user_id,
+                intent_type=intent_type,
+                symbol=item["symbol"],
+                underlying=item["underlying"],
+                positions=positions,
+                limit_price=item.get("premium"),
+            )
+            store.add(proposal)
+            item["proposal_id"] = proposal.proposal_id
+        except (ProposalError, KeyError, TypeError, ValueError):
+            item["proposal_id"] = None
+        attached.append(item)
+    return attached
 
 
 # ---------------------------------------------------------------------------
@@ -89,6 +111,7 @@ async def submit_put_screen(
         _run_put_screen(
             store, run_id, trade_client, option_client,
             body.symbols, body.buying_power, config, stock_client,
+            request.app.state.proposal_store, user_id,
         )
     )
 
@@ -98,6 +121,7 @@ async def submit_put_screen(
 async def _run_put_screen(
     store, run_id, trade_client, option_client,
     symbols, buying_power, config, stock_client,
+    proposal_store, user_id,
 ):
     """Background wrapper: runs screen_puts in a thread and captures results/errors."""
     store.update(run_id, TaskStatus.RUNNING)
@@ -107,7 +131,14 @@ async def _run_put_screen(
             trade_client, option_client, symbols,
             buying_power, config, stock_client,
         )
-        serialized = [asdict(r) for r in results]
+        positions = await asyncio.to_thread(trade_client.get_all_positions)
+        serialized = _attach_opening_proposals(
+            proposal_store,
+            user_id,
+            "sell_put",
+            [asdict(r) for r in results],
+            positions,
+        )
         store.update(run_id, TaskStatus.COMPLETED, results=serialized)
         logger.info("Put screen run %s completed: %d results", run_id, len(results))
     except Exception as exc:
@@ -161,6 +192,7 @@ async def submit_call_screen(
         _run_call_screen(
             store, run_id, trade_client, option_client,
             body.symbol, body.cost_basis, config,
+            request.app.state.proposal_store, user_id,
         )
     )
 
@@ -170,6 +202,7 @@ async def submit_call_screen(
 async def _run_call_screen(
     store, run_id, trade_client, option_client,
     symbol, cost_basis, config,
+    proposal_store, user_id,
 ):
     """Background wrapper: runs screen_calls in a thread and captures results/errors."""
     store.update(run_id, TaskStatus.RUNNING)
@@ -178,7 +211,14 @@ async def _run_call_screen(
             screen_calls,
             trade_client, option_client, symbol, cost_basis, config,
         )
-        serialized = [asdict(r) for r in results]
+        positions = await asyncio.to_thread(trade_client.get_all_positions)
+        serialized = _attach_opening_proposals(
+            proposal_store,
+            user_id,
+            "sell_call",
+            [asdict(r) for r in results],
+            positions,
+        )
         store.update(run_id, TaskStatus.COMPLETED, results=serialized)
         logger.info("Call screen run %s completed: %d results", run_id, len(results))
     except Exception as exc:

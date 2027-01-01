@@ -4,21 +4,29 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
 
 from apps.api.services.auth import get_current_user
 from apps.api.services.database import get_db
-from apps.api.services.key_retrieval import retrieve_alpaca_keys
 from apps.api.services.earnings import lookup_earnings_date
+from apps.api.services.key_retrieval import retrieve_alpaca_keys
+from apps.api.services.proposals import (
+    CLOSE_INTENTS,
+    ProposalError,
+    build_close_proposal,
+    held_position,
+    proposal_to_dict,
+    require_opening_right,
+)
 from apps.api.services.trading import (
     MissingRiskInput,
     broker_context,
     contracts_on_symbol,
     fake_assignment_allowed,
-    fetch_option_quote,
+    fetch_option_quote_details,
+    fetch_stock_quote,
     intent_idempotency_key_from_payload,
     load_gateway,
     parse_contract,
@@ -34,15 +42,17 @@ router = APIRouter(prefix="/api", tags=["trading"])
 
 
 class OrderRequestBody(BaseModel):
-    symbol: str
-    underlying: str
-    intent_type: str = Field(..., description="sell_put, sell_call, or liquidate")
-    qty: int = 1
-    strike: Optional[float] = None
-    delta: Optional[float] = None
-    paper: bool = True
-    live_opt_in: bool = False
-    idempotency_key: Optional[str] = None
+    """Client may only name a server-built proposal."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    proposal_id: str = Field(..., min_length=1)
+
+
+class ClosePositionBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    symbol: str = Field(..., min_length=1)
 
 
 class KillSwitchBody(BaseModel):
@@ -68,86 +78,97 @@ def _serialize_entry(row) -> dict:
     }
 
 
-@router.post("/orders")
-async def request_order(
-    body: OrderRequestBody,
-    user_id: str = Depends(get_current_user),
-    db=Depends(get_db),
-):
-    if not body.paper or body.live_opt_in:
-        if not body.paper and not body.live_opt_in:
-            raise HTTPException(
-                status_code=403,
-                detail="live-mode order refused without explicit opt-in",
-            )
-        if not body.paper:
-            raise HTTPException(
-                status_code=403,
-                detail="live trading is disabled for the paper beta",
-            )
+def _proposal_store(request: Request):
+    return request.app.state.proposal_store
 
+
+async def _queue_proposal(request: Request, user_id: str, db, proposal) -> dict:
     try:
-        api_key, secret_key, positions, context, account_id, option_client, stock_client = await broker_context(
-            db, user_id
+        api_key, secret_key, positions, context, account_id, option_client, stock_client = (
+            await broker_context(db, user_id)
         )
     except LiveEndpointRefused as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except MissingRiskInput as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
-    context.contracts_on_symbol = contracts_on_symbol(positions, body.underlying)
-    side = "sell" if body.intent_type != "liquidate" else "close"
-    strike = None
-    expiry = ""
+    intent_type = proposal.intent_type
+    symbol = proposal.symbol
+    underlying = proposal.underlying
+    qty = proposal.qty
+    side = proposal.side
+    strike = proposal.strike
+    expiry = proposal.expiry
     delta = None
     quote_timestamp = None
-    try:
-        if body.intent_type != "liquidate":
-            underlying, _right, strike, expiry = parse_contract(body.symbol)
-            if underlying != body.underlying:
-                raise MissingRiskInput("symbol underlying does not match request")
-            delta, quote_timestamp = fetch_option_quote(option_client, body.symbol)
-        else:
-            try:
-                _underlying, _right, strike, expiry = parse_contract(body.symbol)
-                delta, quote_timestamp = fetch_option_quote(option_client, body.symbol)
-            except ValueError:
-                from alpaca.data.requests import StockLatestTradeRequest
+    limit_price = proposal.limit_price
 
-                trades = stock_client.get_stock_latest_trade(
-                    StockLatestTradeRequest(symbol_or_symbols=[body.symbol])
+    try:
+        if intent_type in {"sell_put", "sell_call"}:
+            parsed_underlying, _right, parsed_strike, parsed_expiry = require_opening_right(
+                intent_type, symbol
+            )
+            if parsed_underlying != underlying:
+                raise ProposalError("symbol underlying does not match proposal")
+            strike = parsed_strike
+            expiry = parsed_expiry
+            delta, quote_timestamp, quoted_limit = fetch_option_quote_details(
+                option_client, symbol
+            )
+            if quoted_limit is not None:
+                limit_price = quoted_limit
+        elif intent_type in CLOSE_INTENTS:
+            if not held_position(positions, symbol):
+                raise ProposalError(f"position {symbol} is not held")
+            try:
+                parsed_underlying, _right, strike, expiry = parse_contract(symbol)
+                underlying = parsed_underlying
+                delta, quote_timestamp, quoted_limit = fetch_option_quote_details(
+                    option_client, symbol
                 )
-                trade = trades.get(body.symbol) if trades else None
-                quote_timestamp = getattr(trade, "timestamp", None) if trade else None
-                if quote_timestamp is None:
-                    raise MissingRiskInput("quote timestamp is missing; fail closed")
-                if quote_timestamp.tzinfo is None:
-                    quote_timestamp = quote_timestamp.replace(tzinfo=timezone.utc)
-    except (MissingRiskInput, ValueError) as exc:
+                if quoted_limit is not None:
+                    limit_price = quoted_limit
+            except ValueError:
+                quote_timestamp, stock_limit = fetch_stock_quote(stock_client, symbol)
+                if stock_limit is not None:
+                    limit_price = stock_limit
+        else:
+            raise ProposalError(f"unsupported intent_type: {intent_type}")
+    except (ProposalError, MissingRiskInput, ValueError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    context.contracts_on_symbol = contracts_on_symbol(positions, underlying)
     context.now = datetime.now(timezone.utc)
-    notional = 100.0 * float(strike) * body.qty if strike is not None else 0.0
-    earnings_date = await lookup_earnings_date(user_id, body.underlying, db)
+    if intent_type in CLOSE_INTENTS:
+        notional = 0.0
+        if strike is not None:
+            notional = 100.0 * float(strike) * qty
+        elif limit_price is not None:
+            notional = float(limit_price) * qty
+    else:
+        notional = 100.0 * float(strike) * qty if strike is not None else 0.0
+    earnings_date = await lookup_earnings_date(user_id, underlying, db)
     intent_payload = {
         "user_id": user_id,
         "account_id": account_id,
-        "symbol": body.symbol,
-        "underlying": body.underlying,
+        "symbol": symbol,
+        "underlying": underlying,
         "side": side,
-        "qty": body.qty,
-        "intent_type": body.intent_type,
+        "qty": qty,
+        "intent_type": intent_type,
         "strike": strike,
         "expiry": expiry,
+        "limit_price": limit_price,
+        "proposal_id": proposal.proposal_id,
     }
     intent = OrderIntent(
         user_id=user_id,
         account_id=account_id,
-        symbol=body.symbol,
-        underlying=body.underlying,
+        symbol=symbol,
+        underlying=underlying,
         side=side,
-        qty=body.qty,
-        intent_type=body.intent_type,
+        qty=qty,
+        intent_type=intent_type,
         notional=notional,
         idempotency_key=intent_idempotency_key_from_payload(intent_payload),
         strike=strike,
@@ -169,7 +190,84 @@ async def request_order(
         "approval_id": result.approval_id,
         "reasons": result.reasons,
         "broker_order_id": None,
+        "proposal_id": proposal.proposal_id,
     }
+
+
+@router.get("/proposals")
+async def list_proposals(
+    request: Request,
+    user_id: str = Depends(get_current_user),
+):
+    store = _proposal_store(request)
+    return {"proposals": [proposal_to_dict(p) for p in store.list_for_user(user_id)]}
+
+
+@router.post("/orders")
+async def request_order(
+    body: OrderRequestBody,
+    request: Request,
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    store = _proposal_store(request)
+    proposal = store.get(body.proposal_id)
+    if proposal is None or proposal.user_id != user_id:
+        raise HTTPException(status_code=404, detail="proposal not found")
+    return await _queue_proposal(request, user_id, db, proposal)
+
+
+@router.post("/positions/close")
+async def close_held_position(
+    body: ClosePositionBody,
+    request: Request,
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    try:
+        _api_key, _secret, positions, _context, _account_id, _option, _stock = (
+            await broker_context(db, user_id)
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    try:
+        proposal = build_close_proposal(
+            user_id=user_id, symbol=body.symbol, positions=positions
+        )
+    except ProposalError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _proposal_store(request).add(proposal)
+    return await _queue_proposal(request, user_id, db, proposal)
+
+
+@router.post("/proposals/closes")
+async def propose_closes_from_positions(
+    request: Request,
+    user_id: str = Depends(get_current_user),
+    db=Depends(get_db),
+):
+    try:
+        _api_key, _secret, positions, _context, _account_id, _option, _stock = (
+            await broker_context(db, user_id)
+        )
+    except LiveEndpointRefused as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except MissingRiskInput as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    store = _proposal_store(request)
+    created = []
+    for pos in positions:
+        try:
+            proposal = build_close_proposal(
+                user_id=user_id, symbol=str(pos.symbol), positions=positions
+            )
+        except ProposalError:
+            continue
+        store.add(proposal)
+        created.append(proposal_to_dict(proposal))
+    return {"proposals": created}
 
 
 @router.get("/orders")

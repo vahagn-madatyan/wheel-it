@@ -70,13 +70,7 @@ export default function WheelPage() {
 
   async function liquidate(symbol: string) {
     try {
-      const data = await post('/api/orders', {
-        symbol,
-        underlying: symbol.length > 10 ? symbol.slice(0, -15) : symbol,
-        intent_type: 'liquidate',
-        qty: 1,
-        paper: true,
-      });
+      const data = await post('/api/positions/close', { symbol });
       setMessage(`Liquidation queued: ${data.status}`);
       await load();
     } catch (err) {
@@ -114,8 +108,6 @@ export default function WheelPage() {
         underlying: 'WHEEL',
         intent_type: 'sell_put',
         qty: 1,
-        strike: 45,
-        delta: -0.2,
         paper: false,
         live_opt_in: false,
       });

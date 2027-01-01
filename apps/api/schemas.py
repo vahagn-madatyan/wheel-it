@@ -48,6 +48,7 @@ class PutResultSchema(BaseModel):
     oi: int
     spread: float
     annualized_return: float
+    proposal_id: Optional[str] = None
 
 
 class CallResultSchema(BaseModel):
@@ -63,6 +64,7 @@ class CallResultSchema(BaseModel):
     spread: float
     annualized_return: float
     cost_basis: float
+    proposal_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------

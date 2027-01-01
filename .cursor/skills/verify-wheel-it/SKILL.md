@@ -22,11 +22,11 @@ Boots local auth, Postgres, the paper fake, FastAPI, the worker, and Next.js. Th
 
 1. Connect a paper broker account
 2. Run the put screener
-3. Queue a cash-secured put and confirm no broker order exists before approval
-4. Approve, wait for the worker to submit, then simulate assignment and sell a covered call
+3. Queue a cash-secured put from a server-built proposal and confirm no broker order exists before approval
+4. Approve, wait for the worker to submit, then simulate assignment and sell a covered call from a server proposal
 5. Liquidate or trip the kill switch
 
-Also asserts user A cannot see or act on user B's positions, orders, or credentials; live orders are refused without opt-in; credentials never appear in logs or API responses.
+Also asserts user A cannot see or act on user B's positions, orders, or credentials; client-authored liquidation intents are refused; live orders are refused without opt-in; credentials never appear in logs or API responses.
 
 Screenshots land in `artifacts/verify-wheel-it/screenshots/`. Logs land in `artifacts/verify-wheel-it/logs/`.
 

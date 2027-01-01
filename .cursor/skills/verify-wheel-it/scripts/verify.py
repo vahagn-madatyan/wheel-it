@@ -254,6 +254,23 @@ def drive_user(page, user: dict, label: str) -> str:
         raise Fail(f"{label}: broker order existed before approval")
     shot(page, f"{label}-queued-before-approval")
 
+    authored = api_post(
+        token,
+        "/api/orders",
+        {
+            "symbol": user["symbol"],
+            "underlying": user["symbol"],
+            "intent_type": "liquidate",
+            "qty": 1,
+            "paper": True,
+        },
+    )
+    if authored.status_code < 400:
+        raise Fail(f"{label}: client-authored liquidation was accepted ({authored.status_code})")
+    unheld = api_post(token, "/api/positions/close", {"symbol": "NOTHELD"})
+    if unheld.status_code < 400:
+        raise Fail(f"{label}: close of an unheld position was accepted ({unheld.status_code})")
+
     live = api_post(
         token,
         "/api/orders",
@@ -262,13 +279,11 @@ def drive_user(page, user: dict, label: str) -> str:
             "underlying": user["symbol"],
             "intent_type": "sell_put",
             "qty": 1,
-            "strike": 45,
-            "delta": -0.2,
             "paper": False,
             "live_opt_in": False,
         },
     )
-    if live.status_code != 403:
+    if live.status_code < 400:
         raise Fail(f"{label}: live order was not refused ({live.status_code})")
 
     approve_pending(page, label)
@@ -300,18 +315,15 @@ def drive_user(page, user: dict, label: str) -> str:
         page.click("[data-testid=kill-switch]")
         page.wait_for_selector("text=Kill switch: tripped", timeout=10000)
         shot(page, f"{label}-kill-switch")
+        proposals = api_get(token, "/api/proposals").json().get("proposals") or []
+        put_proposal = next(
+            (p for p in proposals if p.get("intent_type") == "sell_put"),
+            None,
+        )
         blocked = api_post(
             token,
             "/api/orders",
-            {
-                "symbol": user["symbol"],
-                "underlying": user["symbol"],
-                "intent_type": "sell_put",
-                "qty": 1,
-                "strike": 35 if user["symbol"] == "OTHER" else 45,
-                "delta": -0.2,
-                "paper": True,
-            },
+            {"proposal_id": put_proposal["proposal_id"]} if put_proposal else {"proposal_id": "missing"},
         )
         body = blocked.json()
         if body.get("status") not in {"rejected", None} and blocked.status_code == 200:

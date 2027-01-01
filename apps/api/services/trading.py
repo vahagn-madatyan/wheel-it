@@ -202,6 +202,7 @@ def _intent_to_payload(intent: OrderIntent, *, expiry: str = "") -> dict[str, An
         "earnings_date": intent.earnings_date.isoformat() if intent.earnings_date else None,
         "paper": intent.paper,
         "live_opt_in": intent.live_opt_in,
+        "limit_price": getattr(intent, "limit_price", None),
     }
 
 
@@ -327,6 +328,13 @@ async def account_budget(db, user_id: str, account_id: str) -> float:
 
 
 def fetch_option_quote(option_client, symbol: str) -> tuple[float, datetime]:
+    delta, timestamp, _limit = fetch_option_quote_details(option_client, symbol)
+    return delta, timestamp
+
+
+def fetch_option_quote_details(
+    option_client, symbol: str
+) -> tuple[float, datetime, Optional[float]]:
     from alpaca.data.requests import OptionSnapshotRequest
 
     snapshots = option_client.get_option_snapshot(
@@ -341,7 +349,28 @@ def fetch_option_quote(option_client, symbol: str) -> tuple[float, datetime]:
         raise MissingRiskInput("quote timestamp is missing; fail closed")
     if timestamp.tzinfo is None:
         timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return float(snap.greeks.delta), timestamp
+    bid = getattr(quote, "bid_price", None) if quote is not None else None
+    ask = getattr(quote, "ask_price", None) if quote is not None else None
+    limit_price = None
+    if bid not in (None, "") and ask not in (None, ""):
+        limit_price = (float(bid) + float(ask)) / 2.0
+    return float(snap.greeks.delta), timestamp, limit_price
+
+
+def fetch_stock_quote(stock_client, symbol: str) -> tuple[datetime, Optional[float]]:
+    from alpaca.data.requests import StockLatestTradeRequest
+
+    trades = stock_client.get_stock_latest_trade(
+        StockLatestTradeRequest(symbol_or_symbols=[symbol])
+    )
+    trade = trades.get(symbol) if trades else None
+    timestamp = getattr(trade, "timestamp", None) if trade else None
+    if timestamp is None:
+        raise MissingRiskInput("quote timestamp is missing; fail closed")
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    price = getattr(trade, "price", None) if trade is not None else None
+    return timestamp, None if price in (None, "") else float(price)
 
 
 async def broker_context(

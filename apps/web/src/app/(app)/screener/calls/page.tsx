@@ -77,6 +77,7 @@ interface CallResult {
   spread: number;
   annualized_return: number;
   cost_basis: number;
+  proposal_id: string | null;
 }
 
 interface RunStatusResponse {
@@ -411,13 +412,7 @@ export default function CallScreenerPage() {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
-                      symbol: row.symbol,
-                      underlying: row.underlying,
-                      intent_type: 'sell_call',
-                      qty: 1,
-                      strike: row.strike,
-                      delta: row.delta,
-                      paper: true,
+                      proposal_id: row.proposal_id,
                     }),
                   });
                   const body = await res.json().catch(() => null);
