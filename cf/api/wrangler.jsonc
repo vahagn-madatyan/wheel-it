@@ -1,0 +1,48 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "wheel-it-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "ENVIRONMENT": "production",
+    "PAPER_ONLY": "true",
+    "WHEEL_DEV_AUTH": "0",
+    "AUTO_APPROVE_WITHIN_LIMITS": "0",
+    "SHARE_MARKET_DATA_WITH_OTHER_USERS": "0",
+    "LIMIT_PRICE_BOUND_BPS": "100",
+    "ALPACA_TRADING_BASE_URL": "https://paper-api.alpaca.markets",
+    "ALPACA_DATA_BASE_URL": "https://data.alpaca.markets",
+    "ALPACA_OAUTH_AUTHORIZE_URL": "https://app.alpaca.markets/oauth/authorize",
+    "ALPACA_OAUTH_TOKEN_URL": "https://api.alpaca.markets/oauth/token",
+    "ALPACA_OAUTH_REDIRECT_URI": "https://wheel-it-api.vmadatyan96.workers.dev/api/alpaca/oauth/callback",
+    "WHEEL_ACCESS_AUD": "",
+    "WHEEL_ACCESS_TEAM_DOMAIN": ""
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "wheel-it",
+      "database_id": "00000000-0000-0000-0000-000000000001",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "TRADING_ACCOUNT",
+        "class_name": "TradingAccount"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["TradingAccount"]
+    }
+  ],
+  "triggers": {
+    "crons": ["*/5 13-21 * * 1-5"]
+  }
+}
