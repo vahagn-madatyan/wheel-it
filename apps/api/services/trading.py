@@ -307,18 +307,29 @@ TERMINAL_BROKER_STATES = frozenset(
 )
 
 
+def normalize_order_status(status: Optional[str]) -> str:
+    if status is None:
+        return ""
+    text = str(status).strip().lower()
+    if "." in text:
+        text = text.rsplit(".", 1)[-1]
+    return text
+
+
 def ledger_state_counts(status: Optional[str]) -> bool:
     """Unknown or non-terminal ledger states count toward exposure caps."""
-    if not status:
+    normalized = normalize_order_status(status)
+    if not normalized:
         return True
-    return str(status).lower() not in TERMINAL_LEDGER_STATES
+    return normalized not in TERMINAL_LEDGER_STATES
 
 
 def broker_state_counts(status: Optional[str]) -> bool:
     """Unknown or non-terminal broker states count toward exposure caps."""
-    if not status:
+    normalized = normalize_order_status(status)
+    if not normalized:
         return True
-    return str(status).lower() not in TERMINAL_BROKER_STATES
+    return normalized not in TERMINAL_BROKER_STATES
 
 
 def fetch_broker_open_orders(trade_client) -> list:
@@ -552,7 +563,9 @@ def reconcile_ledger_rows_with_broker(trade_client, ledger_rows) -> list:
             except Exception:
                 reconciled.append(row)
                 continue
-            broker_status = str(getattr(order, "status", "") or "") if order else ""
+            broker_status = (
+                normalize_order_status(getattr(order, "status", "")) if order else ""
+            )
             if order is not None and not broker_state_counts(broker_status):
                 if isinstance(row, dict):
                     row = dict(row)
