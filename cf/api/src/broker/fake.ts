@@ -111,7 +111,8 @@ export class FakeBrokerAdapter implements BrokerAdapter {
   }
 
   async listContracts(underlying: string, right: "P" | "C"): Promise<string[]> {
-    return [`${underlying.toUpperCase()}260717${right}00050000`];
+    const root = underlying.toUpperCase();
+    return [`${root}260717${right}00050000`, `${root}260717${right}00055000`];
   }
 
   async getAccount(): Promise<BrokerAccount> {

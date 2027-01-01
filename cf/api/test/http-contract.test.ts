@@ -203,6 +203,83 @@ describe("HTTP contract: approve, submit, reject, kill switch", () => {
     expect(stolen.status).toBe(404);
   });
 
+  it("refuses a second proposal on another strike of the same underlying", async () => {
+    const first = await queue("cap-two-strikes");
+    expect(first.status).toBe(200);
+    expect(((await first.json()) as { status: string }).status).toBe("pending_approval");
+    const second = await queue("cap-two-strikes");
+    const body = (await second.json()) as { status: string; reasons?: string[] };
+    expect(body.status).toBe("rejected");
+    expect((body.reasons ?? []).join(" ")).toMatch(/contracts per symbol/);
+  });
+
+  it("uses the held share cost basis for covered calls and ignores the client value", async () => {
+    const response = await SELF.fetch("https://example.com/api/screen/calls", {
+      method: "POST",
+      headers: headers("call-basis", {
+        "X-Wheel-Test-Hold-Shares": "AAPL",
+        "X-Wheel-Test-Cost-Basis": "42.5",
+      }),
+      body: JSON.stringify({ symbol: "AAPL", cost_basis: 1 }),
+    });
+    expect(response.status).toBe(202);
+    const { run_id: runId } = (await response.json()) as { run_id: string };
+    const run = await SELF.fetch(`https://example.com/api/screen/runs/${runId}`, {
+      headers: headers("call-basis"),
+    });
+    const row = (await run.json()) as { params: string };
+    const params = JSON.parse(row.params) as { cost_basis: number };
+    expect(params.cost_basis).toBe(42.5);
+  });
+
+  it("fails closed at submit when the fresh quote is unavailable", async () => {
+    const queued = await queue("submit-fresh");
+    const pending = (await queued.json()) as { approval_id: string };
+    const approved = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("submit-fresh", { "X-Wheel-Test-Missing-Source": "quote" }),
+      },
+    );
+    expect(approved.status).toBe(409);
+  });
+
+  it("re-bounds the limit price from the fresh submit quote", async () => {
+    const queued = await queue("submit-rebind");
+    const pending = (await queued.json()) as { approval_id: string };
+    const approved = await SELF.fetch(
+      `https://example.com/api/approvals/${pending.approval_id}/approve`,
+      {
+        method: "POST",
+        headers: headers("submit-rebind", {
+          "X-Wheel-Test-Quote-Bid": "1.10",
+          "X-Wheel-Test-Quote-Ask": "1.12",
+        }),
+      },
+    );
+    expect(approved.status).toBe(200);
+    const body = (await approved.json()) as { status: string; limit_price: number };
+    expect(body.status).toBe("submitted");
+    expect(body.limit_price).toBe(1.1);
+  });
+
+  it("caps client screening buying power at the account budget", async () => {
+    const submit = await SELF.fetch("https://example.com/api/screen/puts", {
+      method: "POST",
+      headers: headers("bp-cap"),
+      body: JSON.stringify({ symbols: ["AAPL"], buying_power: 50000 }),
+    });
+    expect(submit.status).toBe(202);
+    const { run_id: runId } = (await submit.json()) as { run_id: string };
+    const run = await SELF.fetch(`https://example.com/api/screen/runs/${runId}`, {
+      headers: headers("bp-cap"),
+    });
+    const row = (await run.json()) as { params: string };
+    const params = JSON.parse(row.params) as { buying_power: number };
+    expect(params.buying_power).toBe(10000);
+  });
+
   it("rejects a free-form order POST", async () => {
     const response = await SELF.fetch("https://example.com/api/orders", {
       method: "POST",

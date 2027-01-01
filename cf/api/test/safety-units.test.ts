@@ -110,6 +110,45 @@ describe("unit safety regressions", () => {
     expect(built.context.contractsOnSymbol).toBe(2);
   });
 
+  it("counts pending ledger rows toward the per-underlying contract cap", async () => {
+    const adapter = new FakeBrokerAdapter(true);
+    const { buildServerRiskInputs } = await import("../src/sources");
+    const { TestEarningsProvider } = await import("../src/earnings");
+    const { OrderLedger } = await import("../src/ledger/memory");
+    const ledger = new OrderLedger();
+    ledger.reserve({
+      clientOrderId: "pending-1",
+      userId: "u",
+      accountId: "a",
+      symbol: "AAPL260717P00050000",
+      intentType: "sell_put",
+      qty: 1,
+      notional: 5000,
+      status: "pending_approval",
+      createdAt: NOW,
+      rejectReasons: [],
+    });
+    const built = await buildServerRiskInputs({
+      request: {
+        userId: "u",
+        accountId: "a",
+        symbol: "AAPL260717P00055000",
+        qty: 1,
+        side: "sell",
+        intentType: "sell_put",
+        idempotencyKey: "k2",
+      },
+      adapter,
+      earnings: new TestEarningsProvider(),
+      ledger,
+      budget: 10_000,
+      now: NOW,
+    });
+    expect(built.context.contractsOnSymbol).toBe(1);
+    expect(built.context.openPositions).toBe(1);
+    expect(built.context.dailyNotionalUsed).toBe(5000);
+  });
+
   it("refuses close_position when the option is not held", async () => {
     const adapter = new FakeBrokerAdapter(true);
     const { buildServerRiskInputs } = await import("../src/sources");

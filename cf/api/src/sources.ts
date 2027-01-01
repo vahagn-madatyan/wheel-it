@@ -77,22 +77,34 @@ export async function buildServerRiskInputs(input: {
       throw new MissingRiskSource("close side must match the held short; fail closed");
     }
   }
-  const contractsOnSymbol = open
+  const activeLedger = input.ledger
+    .listForUser(input.request.userId)
+    .filter((entry) =>
+      ["pending_approval", "approved", "submitting"].includes(entry.status),
+    )
+    .filter((entry) => entry.clientOrderId !== input.request.idempotencyKey);
+  const brokerContracts = open
     .filter((pos) => {
       try {
         return parseContract(pos.symbol).underlying === underlying;
       } catch {
-        return pos.symbol === underlying;
+        return false;
       }
     })
     .reduce((sum, pos) => sum + Math.abs(Number(pos.qty)), 0);
-  const dailyNotionalUsed = input.ledger
-    .listForUser(input.request.userId)
+  const pendingContracts = activeLedger
     .filter((entry) =>
-      ["pending_approval", "approved", "submitting", "submitted"].includes(entry.status),
+      ["sell_put", "sell_call"].includes(entry.intentType) &&
+      underlyingOf(entry.symbol) === underlying,
     )
-    .filter((entry) => entry.clientOrderId !== input.request.idempotencyKey)
-    .reduce((sum, entry) => sum + entry.notional, 0);
+    .reduce((sum, entry) => sum + Math.abs(entry.qty), 0);
+  const contractsOnSymbol = brokerContracts + pendingContracts;
+  const brokerNotional = open.reduce((sum, pos) => sum + positionNotional(pos), 0);
+  const pendingNotional = activeLedger.reduce((sum, entry) => sum + entry.notional, 0);
+  const dailyNotionalUsed = brokerNotional + pendingNotional;
+  const pendingOpens = activeLedger.filter((entry) =>
+    ["sell_put", "sell_call"].includes(entry.intentType),
+  ).length;
   const notional = 100 * Number(strike ?? 0);
   const intent: OrderIntent = {
     userId: input.request.userId,
@@ -116,7 +128,7 @@ export async function buildServerRiskInputs(input: {
     expiry,
   };
   const context: RiskContext = {
-    openPositions: open.length,
+    openPositions: open.length + pendingOpens,
     contractsOnSymbol,
     dailyPnl: account.equity - account.lastEquity,
     dailyNotionalUsed,
@@ -126,4 +138,20 @@ export async function buildServerRiskInputs(input: {
     liveOptIn: false,
   };
   return { intent, context };
+}
+
+function underlyingOf(symbol: string): string {
+  try {
+    return parseContract(symbol).underlying;
+  } catch {
+    return symbol;
+  }
+}
+
+function positionNotional(pos: { symbol: string; qty: number; avgEntryPrice: number }): number {
+  try {
+    return 100 * parseContract(pos.symbol).strike * Math.abs(Number(pos.qty));
+  } catch {
+    return Math.abs(Number(pos.qty)) * Number(pos.avgEntryPrice);
+  }
 }

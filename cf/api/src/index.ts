@@ -172,6 +172,9 @@ async function route(
   if (url.pathname === "/api/screen/puts" && request.method === "POST") {
     return handleScreen(request, env, userId, "put_screen");
   }
+  if (url.pathname === "/api/screen/calls" && request.method === "POST") {
+    return handleScreen(request, env, userId, "call_screen");
+  }
   const runMatch = /^\/api\/screen\/runs\/([^/]+)$/.exec(url.pathname);
   if (runMatch && request.method === "GET") {
     return handleGetRun(env, userId, runMatch[1]!);
@@ -319,6 +322,15 @@ async function handleVerify(
   }
 }
 
+async function accountBudget(env: Env, userId: string): Promise<number> {
+  const accountId = await resolveAccountId(env, userId, null);
+  if (!accountId) {
+    return 10_000;
+  }
+  const owned = await getOwnedAccount(env.DB, userId, accountId);
+  return Number(owned?.budget ?? 10_000);
+}
+
 async function handleScreen(
   request: Request,
   env: Env,
@@ -326,16 +338,54 @@ async function handleScreen(
   runType: string,
 ): Promise<Response> {
   const body = await readJson(request);
+  const budget = await accountBudget(env, userId);
+  const params: Record<string, unknown> = { ...body };
+  if (runType === "put_screen") {
+    const requested = Number(body.buying_power ?? budget);
+    params.buying_power = Math.min(
+      Number.isFinite(requested) ? requested : budget,
+      budget,
+    );
+  }
+  if (runType === "call_screen") {
+    delete params.cost_basis;
+    const symbol = String(body.symbol ?? "").toUpperCase();
+    const accountId = await resolveAccountId(env, userId, null);
+    if (!accountId) {
+      return notFound();
+    }
+    const stub = await stubFor(env, userId, accountId);
+    if (!stub) {
+      return notFound();
+    }
+    if (env.ENVIRONMENT === "test") {
+      const holdShares = request.headers.get("X-Wheel-Test-Hold-Shares");
+      const cost = request.headers.get("X-Wheel-Test-Cost-Basis");
+      await stub.configureTestSources({
+        ...(holdShares ? { holdShares } : {}),
+        ...(cost ? { shareCostBasis: Number(cost) } : {}),
+      });
+    }
+    try {
+      params.cost_basis = await stub.heldShareCostBasis(symbol);
+      params.symbol = symbol;
+    } catch (error) {
+      return json(
+        { error: error instanceof Error ? error.message : "cost basis missing" },
+        409,
+      );
+    }
+  }
   const runId = crypto.randomUUID();
   const now = new Date().toISOString();
   await env.DB.prepare(
     `INSERT INTO screening_runs (id, user_id, run_type, status, params, created_at, completed_at)
      VALUES (?, ?, ?, 'completed', ?, ?, ?)`,
   )
-    .bind(runId, userId, runType, JSON.stringify(body), now, now)
+    .bind(runId, userId, runType, JSON.stringify(params), now, now)
     .run();
   await env.DB.prepare("INSERT INTO screening_results (run_id, data) VALUES (?, ?)")
-    .bind(runId, JSON.stringify({ symbols: body.symbols ?? [] }))
+    .bind(runId, JSON.stringify({ symbols: body.symbols ?? [], params }))
     .run();
   return json({ run_id: runId, status: "completed" }, 202);
 }
@@ -460,12 +510,19 @@ async function handleCreateProposal(
   if (env.ENVIRONMENT === "test") {
     const missing = request.headers.get("X-Wheel-Test-Missing-Source");
     const hold = request.headers.get("X-Wheel-Test-Hold");
+    const holdShares = request.headers.get("X-Wheel-Test-Hold-Shares");
+    const cost = request.headers.get("X-Wheel-Test-Cost-Basis");
+    const bid = request.headers.get("X-Wheel-Test-Quote-Bid");
+    const ask = request.headers.get("X-Wheel-Test-Quote-Ask");
     await stub.configureTestSources({
       missingQuote: missing === "quote",
       staleQuote: missing === "stale-quote",
       missingAccount: missing === "account",
       missingEarnings: missing === "earnings",
       ...(hold ? { holdSymbol: hold } : {}),
+      ...(holdShares ? { holdShares } : {}),
+      ...(cost ? { shareCostBasis: Number(cost) } : {}),
+      ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
     });
   }
   const now = testNow(request, env);
@@ -574,6 +631,18 @@ async function handleApprove(
     return notFound();
   }
   const now = testNow(request, env);
+  if (env.ENVIRONMENT === "test") {
+    const missing = request.headers.get("X-Wheel-Test-Missing-Source");
+    const bid = request.headers.get("X-Wheel-Test-Quote-Bid");
+    const ask = request.headers.get("X-Wheel-Test-Quote-Ask");
+    await stub.configureTestSources({
+      missingQuote: missing === "quote",
+      staleQuote: missing === "stale-quote",
+      missingAccount: missing === "account",
+      missingEarnings: missing === "earnings",
+      ...(bid && ask ? { quoteBid: Number(bid), quoteAsk: Number(ask) } : {}),
+    });
+  }
   try {
     if (action === "reject") {
       await stub.reject(approvalId, userId, now.toISOString());
@@ -596,13 +665,18 @@ async function handleApprove(
       approval_id: approvalId,
       client_order_id: submitted.clientOrderId,
       reasons: submitted.reasons,
+      limit_price: submitted.brokerOrder?.limitPrice ?? null,
     });
   } catch (error) {
     if (error instanceof MissingRiskSource) {
       return json({ error: error.message }, 409);
     }
     const message = error instanceof Error ? error.message : "not found";
-    if (message.includes("kill switch") || message.includes("expired")) {
+    if (
+      message.includes("kill switch") ||
+      message.includes("expired") ||
+      message.includes("fail closed")
+    ) {
       return json({ error: message }, 409);
     }
     return notFound();

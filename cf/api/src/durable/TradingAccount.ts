@@ -245,6 +245,10 @@ export class TradingAccount extends DurableObject<Env> {
     missingAccount?: boolean;
     missingEarnings?: boolean;
     holdSymbol?: string;
+    holdShares?: string;
+    shareCostBasis?: number;
+    quoteBid?: number;
+    quoteAsk?: number;
   }): Promise<void> {
     if (this.env.ENVIRONMENT !== "test") {
       throw new Error("test sources are not available");
@@ -263,6 +267,25 @@ export class TradingAccount extends DurableObject<Env> {
             avgEntryPrice: 1.25,
           },
         ]);
+      }
+      if (flags.holdShares) {
+        adapter.setPositions([
+          {
+            symbol: flags.holdShares,
+            qty: 100,
+            assetClass: "us_equity",
+            avgEntryPrice: flags.shareCostBasis ?? 40,
+          },
+        ]);
+      }
+      if (flags.quoteBid != null && flags.quoteAsk != null) {
+        adapter.quotes.set("AAPL260717P00050000", {
+          symbol: "AAPL260717P00050000",
+          bid: flags.quoteBid,
+          ask: flags.quoteAsk,
+          timestamp: new Date(),
+          delta: -0.2,
+        });
       }
     }
     this.testEarnings.missing = Boolean(flags.missingEarnings);
@@ -419,6 +442,19 @@ export class TradingAccount extends DurableObject<Env> {
     return built;
   }
 
+  async heldShareCostBasis(underlying: string): Promise<number> {
+    await this.ensureProductionAdapter();
+    const positions = await this.requireGateway().adapter.getPositions();
+    const shares = positions.find(
+      (pos) => pos.symbol === underlying.toUpperCase() && Number(pos.qty) >= 100,
+    );
+    const costBasis = Number(shares?.avgEntryPrice);
+    if (!shares || !Number.isFinite(costBasis) || costBasis <= 0) {
+      throw new Error("covered-call cost basis missing; fail closed");
+    }
+    return costBasis;
+  }
+
   async listProposals(): Promise<DerivedProposal[]> {
     await this.ensureProductionAdapter();
     return listWheelProposals(this.requireGateway().adapter);
@@ -434,10 +470,17 @@ export class TradingAccount extends DurableObject<Env> {
     await this.ensureProductionAdapter();
     let derived;
     try {
+      const occupied = this.requireGateway()
+        .ledger.listForUser(input.userId)
+        .filter((entry) =>
+          ["pending_approval", "approved", "submitting"].includes(entry.status),
+        )
+        .map((entry) => entry.symbol);
       derived = await deriveProposal(
         this.requireGateway().adapter,
         input.underlying,
         input.choice,
+        occupied,
       );
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "proposal refused");
@@ -529,21 +572,26 @@ export class TradingAccount extends DurableObject<Env> {
     if (!entry) {
       throw new Error("ledger entry missing for approval");
     }
-    const built = await this.serverInputs(
-      {
-        userId: input.userId,
-        accountId: entry.accountId,
-        symbol: entry.symbol,
-        qty: entry.qty,
-        side:
-          entry.intentType === "close_position" || entry.intentType === "liquidate"
-            ? "buy"
-            : "sell",
-        intentType: entry.intentType,
-        idempotencyKey: entry.clientOrderId,
-      },
-      new Date(input.nowIso),
-    );
+    let built;
+    try {
+      built = await this.serverInputs(
+        {
+          userId: input.userId,
+          accountId: entry.accountId,
+          symbol: entry.symbol,
+          qty: entry.qty,
+          side:
+            entry.intentType === "close_position" || entry.intentType === "liquidate"
+              ? "buy"
+              : "sell",
+          intentType: entry.intentType,
+          idempotencyKey: entry.clientOrderId,
+        },
+        new Date(input.nowIso),
+      );
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : "fail closed");
+    }
     const result = await this.requireGateway().submitApprovedOrder({
       userId: input.userId,
       approvalId: input.approvalId,

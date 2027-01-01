@@ -65,6 +65,7 @@ export async function deriveProposal(
   adapter: BrokerAdapter,
   underlying: string,
   choice: string,
+  occupiedSymbols: Iterable<string> = [],
 ): Promise<DerivedProposal> {
   const symbolRoot = underlying.trim().toUpperCase();
   if (!/^[A-Z]{1,6}$/.test(symbolRoot)) {
@@ -88,6 +89,7 @@ export async function deriveProposal(
       qty: Math.abs(Number(held.qty)),
     };
   }
+  let costBasis: number | null = null;
   if (choice === "sell_call") {
     const shares = positions.find(
       (pos) => pos.symbol === symbolRoot && Number(pos.qty) >= 100,
@@ -95,10 +97,31 @@ export async function deriveProposal(
     if (!shares) {
       throw new ProposalError("sell_call requires assigned shares", 409);
     }
+    costBasis = Number(shares.avgEntryPrice);
+    if (!Number.isFinite(costBasis) || costBasis <= 0) {
+      throw new ProposalError("covered-call cost basis missing; fail closed", 409);
+    }
   }
   const right = choice === "sell_put" ? "P" : "C";
+  const occupied = new Set(
+    [...occupiedSymbols, ...positions.map((pos) => pos.symbol)].map((item) =>
+      item.toUpperCase(),
+    ),
+  );
   const contracts = await adapter.listContracts(symbolRoot, right);
-  const symbol = contracts[0];
+  const symbol = contracts.find((candidate) => {
+    if (occupied.has(candidate.toUpperCase())) {
+      return false;
+    }
+    if (costBasis == null) {
+      return true;
+    }
+    try {
+      return parseContract(candidate).strike >= costBasis;
+    } catch {
+      return false;
+    }
+  });
   if (!symbol) {
     throw new ProposalError("no server contract available; fail closed", 409);
   }
