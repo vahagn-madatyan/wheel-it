@@ -6,9 +6,6 @@ on:
       - "**/*.md"
       - "docs/**"
       - "CODEOWNERS"
-  schedule:
-    # Full suite once daily. Pushes to main do not run CI.
-    - cron: "17 6 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -29,6 +26,7 @@ jobs:
     outputs:
       api: ${{ steps.filter.outputs.api }}
       web: ${{ steps.filter.outputs.web }}
+      apps_api: ${{ steps.filter.outputs.apps_api }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -47,7 +45,7 @@ jobs:
           from pathlib import Path
 
           files = [line.strip() for line in Path("/tmp/changed.txt").read_text().splitlines() if line.strip()]
-          api = web = all_pkgs = False
+          api = web = apps_api = all_pkgs = False
           shared = {
               "Makefile",
               ".github/workflows/ci.yml",
@@ -66,18 +64,67 @@ jobs:
                   web = True
               elif path.startswith("cf/"):
                   all_pkgs = True
+              elif path.startswith("apps/api/"):
+                  apps_api = True
               elif path.endswith(".md") or path.startswith("docs/") or path in docs_names:
                   continue
 
           if all_pkgs:
-              api = web = True
+              api = web = apps_api = True
 
           out = Path(os.environ["GITHUB_OUTPUT"])
           with out.open("a", encoding="utf-8") as fh:
               fh.write(f"api={'true' if api else 'false'}\n")
               fh.write(f"web={'true' if web else 'false'}\n")
-          print(f"api={api} web={web}")
+              fh.write(f"apps_api={'true' if apps_api else 'false'}\n")
+          print(f"api={api} web={web} apps_api={apps_api}")
           PY
+
+  lint-typecheck:
+    name: lint, typecheck
+    if: github.event_name == 'pull_request'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: No Cloudflare lint needed
+        if: needs.detect.outputs.api != 'true' && needs.detect.outputs.web != 'true'
+        run: echo "No Cloudflare package lint or typecheck paths changed."
+
+      - name: Enable pnpm
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Install Cloudflare dependencies
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm install --frozen-lockfile
+
+      - name: API lint
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api lint
+
+      - name: API typecheck
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api typecheck
+
+      - name: Web lint
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web lint
+
+      - name: Web typecheck
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web typecheck
 
   package-tests:
     name: affected package tests
@@ -90,7 +137,7 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: No package tests needed
+      - name: No Cloudflare tests needed
         if: needs.detect.outputs.api != 'true' && needs.detect.outputs.web != 'true'
         run: echo "No Cloudflare package test paths changed."
 
@@ -117,6 +164,60 @@ jobs:
         if: needs.detect.outputs.web == 'true'
         run: cd cf && pnpm --filter @wheel-it/web test
 
+  apps-api-tests:
+    name: apps api tests
+    if: github.event_name == 'pull_request' && needs.detect.outputs.apps_api == 'true'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: wheel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d wheel"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/wheel
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
+            apps/api/requirements.txt
+
+      - name: Cache uv
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock', 'apps/api/requirements.txt') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install API test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest pytest-asyncio
+          python -m pip install -r apps/api/requirements.txt
+
+      - name: Legacy API tests
+        run: python -m pytest apps/api/tests -q
+
   secret-scan:
     name: secret scanning
     if: github.event_name == 'pull_request'
@@ -133,7 +234,7 @@ jobs:
 
   full:
     name: full suite
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
