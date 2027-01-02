@@ -10,7 +10,7 @@ export const DropdownMenuTrigger = MenuPrimitive.Trigger;
 export const DropdownMenuRadioGroup = MenuPrimitive.RadioGroup;
 
 const row =
-  "relative flex min-h-11 items-center gap-2 rounded-[8px] px-3 text-sm outline-none select-none data-[highlighted]:bg-subtle";
+  "relative flex min-h-11 items-center gap-2 rounded-[8px] px-3 text-sm select-none focus-visible:-outline-offset-2 data-[highlighted]:bg-subtle";
 
 export function DropdownMenuContent({
   className,

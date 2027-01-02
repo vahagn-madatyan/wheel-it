@@ -19,7 +19,7 @@ import { Disclosure } from "@/components/ui/collapsible";
 import { Alert, ReasonList, Skeleton } from "@/components/ui/feedback";
 import { dateTime, MISSING, money, plural } from "@/lib/format";
 import { actionLabel, reasonText } from "@/lib/labels";
-import { expirationText, formatExpiry, parseOcc, underlyingOf } from "@/lib/occ";
+import { expirationText, formatExpiry, optionLabel, parseOcc, underlyingOf } from "@/lib/occ";
 import { CONTRACT_SIZE } from "@/lib/payoff";
 import { cn } from "@/lib/utils";
 
@@ -117,6 +117,7 @@ export function OrderCard({
           ) : (
             <Decide
               id={id}
+              contract={optionLabel(approval.symbol)}
               running={decision?.state === "submitting" ? decision.action : null}
               blocked={blocked}
               disabled={submitting || stale}
@@ -195,12 +196,15 @@ function Fact({ label, hint, value }: { label: string; hint?: ReactNode; value: 
 
 function Decide({
   id,
+  contract,
   running,
   blocked,
   disabled,
   onDecide,
 }: {
   id: string;
+  /** Several orders can be on one page, so each button says which one it decides. */
+  contract: string;
   running: Action | null;
   blocked: string | null;
   disabled: boolean;
@@ -217,6 +221,7 @@ function Decide({
       <Button
         size="lg"
         data-testid={`approve-${id}`}
+        aria-label={`Approve paper order: ${contract}`}
         aria-describedby={blocked ? note : undefined}
         disabled={disabled || blocked !== null}
         pending={running === "approve"}
@@ -228,6 +233,7 @@ function Decide({
         size="lg"
         variant="outline"
         data-testid={`reject-${id}`}
+        aria-label={`Reject: ${contract}`}
         disabled={disabled}
         pending={running === "reject"}
         onClick={() => onDecide("reject")}

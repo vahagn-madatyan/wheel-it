@@ -8,11 +8,11 @@ import { useTradingState } from "@/components/shell/status";
 import { Button } from "@/components/ui/button";
 import { Alert, FailureAlert, ReasonList } from "@/components/ui/feedback";
 import { propose } from "@/lib/actions";
-import { ApiError, errorMessages } from "@/lib/api";
+import { errorMessages, isUnclear } from "@/lib/api";
 import { money, timeOfDay } from "@/lib/format";
 import { explain, statusInfo } from "@/lib/labels";
 import { useResource } from "@/lib/resource";
-import type { ApprovalsResponse, ProposalResult } from "@/lib/types";
+import type { ApprovalsResponse, KillSwitchResponse, ProposalResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Outcome =
@@ -65,9 +65,9 @@ export function useProposal(choice: "sell_put" | "sell_call"): ProposalState {
       setOutcome(outcomeOf(symbol, await propose(symbol, choice)));
     } catch (error) {
       setOutcome(
-        error instanceof ApiError && error.status < 500
-          ? { kind: "refused", symbol, title: REFUSED, reasons: errorMessages(error) }
-          : { kind: "unknown", symbol, error },
+        isUnclear(error)
+          ? { kind: "unknown", symbol, error }
+          : { kind: "refused", symbol, title: REFUSED, reasons: errorMessages(error) },
       );
     } finally {
       setPending(null);
@@ -87,23 +87,45 @@ export function ProposeButton({
   proposal: ProposalState;
   className?: string;
 }) {
+  const { state } = useTradingState();
   const sending = proposal.pending === symbol;
+  const label = sending ? "Proposing" : choice === "put" ? "Propose put" : "Propose covered call";
   return (
     <Button
       data-testid={`propose-${choice}-${symbol}`}
+      aria-label={`${label} for ${symbol}`}
       pending={sending}
-      disabled={proposal.pending !== null}
+      disabled={proposal.pending !== null || state === "unknown"}
       onClick={() => void proposal.submit(symbol)}
       className={className}
     >
-      {sending ? "Proposing" : choice === "put" ? "Propose put" : "Propose covered call"}
+      {label}
     </Button>
   );
 }
 
-/** The button stays usable while trading is stopped: the server is what refuses. */
+/**
+ * While trading is stopped the button stays usable, because the server is what refuses. While the
+ * status is unknown the button is off, and this says why.
+ */
 export function StoppedNote({ className }: { className?: string }) {
   const { state } = useTradingState();
+  const status = useResource<KillSwitchResponse>("/api/kill-switch");
+  if (state === "unknown") {
+    return (
+      <div className={cn("text-secondary text-pretty", className)}>
+        <p>Trading status is unavailable, so you can&apos;t propose yet.</p>
+        <Button
+          variant="outline"
+          className="mt-2"
+          pending={status.fetching}
+          onClick={() => void status.reload()}
+        >
+          Check again
+        </Button>
+      </div>
+    );
+  }
   if (state !== "stopped") return null;
   return (
     <p className={cn("flex gap-2 text-secondary text-pretty", className)}>

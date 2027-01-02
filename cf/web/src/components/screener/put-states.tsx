@@ -18,7 +18,7 @@ const EXAMPLES = ["F", "KO", "INTC"];
 
 /** What a preset can rule out. The server does not say which check a stock failed. */
 const SKIP_HELP =
-  "A preset can rule out a stock for its size, industry, trading volume or estimated premium. Every preset also skips stocks with earnings in the next 14 days, and stocks where 100 shares cost more than your budget.";
+  "A preset can rule out a stock for its size, industry, trading volume or estimated premium. Conservative also rules out stocks below their 200-day average. Every preset also skips stocks with earnings in the next 14 days, and stocks where 100 shares cost more than your budget.";
 
 type SkippedStocks = NonNullable<PutScreenResults["skipped"]>;
 
@@ -150,24 +150,18 @@ export function Scanning({ query, wide }: { query: PutQuery; wide: boolean }) {
           <div className="h-11 border-b border-divider" />
           <div className="divide-y divide-divider">
             {placeholders.map((ticker) => (
-              <div key={ticker} className="px-(--card-padding) py-4">
-                <div className="flex items-center gap-3">
-                  <Skeleton className="size-9 rounded-control" />
-                  <div className="mr-auto space-y-2">
-                    <Skeleton className="h-4 w-14" />
-                    <Skeleton className="h-3 w-32" />
-                  </div>
+              <div key={ticker} className="flex h-14 items-center gap-3 px-(--card-padding)">
+                <Skeleton className="size-9 rounded-control" />
+                <div className="mr-auto space-y-2">
                   <Skeleton className="h-4 w-14" />
-                  <Skeleton className="mx-4 size-11 rounded-full" />
-                  {[0, 1, 2, 3].map((cell) => (
-                    <Skeleton key={cell} className="mx-4 h-4 w-10" />
-                  ))}
+                  <Skeleton className="h-3 w-28" />
                 </div>
-                <div className="mt-3 flex items-center gap-3 pl-12">
-                  <Skeleton className="mr-auto h-3 w-48" />
-                  <Skeleton className="h-11 w-30 rounded-control" />
-                  <Skeleton className="h-11 w-30 rounded-control" />
-                </div>
+                <Skeleton className="h-4 w-14" />
+                <Skeleton className="mx-3 size-11 rounded-full" />
+                <Skeleton className="mx-3 h-4 w-12" />
+                <Skeleton className="mx-3 h-4 w-14" />
+                <Skeleton className="h-11 w-18 rounded-control" />
+                <Skeleton className="h-11 w-28 rounded-control" />
               </div>
             ))}
           </div>

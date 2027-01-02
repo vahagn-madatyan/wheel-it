@@ -71,7 +71,7 @@ export function QueueList({
                 aria-current={selected ? "true" : undefined}
                 onClick={() => onSelect(item.id)}
                 className={cn(
-                  "flex min-h-16 w-full items-center gap-3 px-(--card-padding) py-3 text-left transition-colors duration-140 focus-visible:-outline-offset-2",
+                  "flex min-h-12 w-full items-center gap-3 px-(--card-padding) py-1 text-left transition-colors duration-140 focus-visible:-outline-offset-2",
                   selected
                     ? "bg-primary-soft shadow-[inset_3px_0_0_var(--primary)]"
                     : "hover:bg-subtle",
@@ -165,7 +165,7 @@ export function ExpiredOrders({ items, className }: { items: Item[]; className?:
           <li
             key={item.id}
             data-testid={`approval-${item.id}`}
-            className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3"
+            className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3 lg:min-h-12 lg:py-1"
           >
             <Summary
               item={item}

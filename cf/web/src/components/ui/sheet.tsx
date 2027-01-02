@@ -60,7 +60,7 @@ export function SheetContent({
   footer?: ReactNode;
   bodyClassName?: string;
 }) {
-  const ref = useKeyboardInset<HTMLDivElement>();
+  const ref = useKeyboardInset();
   const focus = useReturnFocus();
   return (
     <DialogPrimitive.Portal>
@@ -133,7 +133,7 @@ export function ConfirmDialog({
   pending?: boolean;
   "data-testid"?: string;
 }) {
-  const ref = useKeyboardInset<HTMLDivElement>();
+  const ref = useKeyboardInset();
   const focus = useReturnFocus();
   return (
     <AlertPrimitive.Root open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>

@@ -68,4 +68,7 @@ test("strikes keep the decimals they need", () => {
   assert.equal(formatStrike(380), "$380");
   assert.equal(formatStrike(12.5), "$12.50");
   assert.equal(formatStrike(7.125), "$7.125");
+  // 4.89 * 100 and 1.1 * 100 are not whole numbers in floating point.
+  assert.equal(formatStrike(4.89), "$4.89");
+  assert.equal(formatStrike(1.1), "$1.10");
 });

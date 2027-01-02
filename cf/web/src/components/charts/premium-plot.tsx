@@ -7,10 +7,17 @@ import type { PremiumBucket } from "@/lib/premium";
 
 const AXIS = { fill: "var(--muted-foreground)", fontSize: 12 };
 
-export default function PremiumPlot({ buckets }: { buckets: PremiumBucket[] }) {
+export default function PremiumPlot({
+  buckets,
+  label,
+}: {
+  buckets: PremiumBucket[];
+  /** The chart can be focused to read its bars with the arrow keys, so it needs a name. */
+  label: string;
+}) {
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <BarChart data={buckets} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
+      <BarChart aria-label={label} data={buckets} margin={{ top: 8, right: 0, bottom: 0, left: 0 }}>
         <CartesianGrid vertical={false} stroke="var(--divider)" />
         <XAxis
           dataKey="label"
@@ -19,7 +26,7 @@ export default function PremiumPlot({ buckets }: { buckets: PremiumBucket[] }) {
           axisLine={{ stroke: "var(--input)" }}
           tickMargin={8}
           minTickGap={24}
-          interval="preserveStartEnd"
+          interval="equidistantPreserveEnd"
         />
         <YAxis
           tick={AXIS}

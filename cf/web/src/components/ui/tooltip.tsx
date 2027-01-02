@@ -11,13 +11,16 @@ export function Tooltip({
   label,
   side = "right",
   children,
+  ...state
 }: {
   label: ReactNode;
   side?: "top" | "right" | "bottom" | "left";
   children: ReactNode;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
   return (
-    <TooltipPrimitive.Root>
+    <TooltipPrimitive.Root {...state}>
       <TooltipPrimitive.Trigger asChild>{children}</TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content

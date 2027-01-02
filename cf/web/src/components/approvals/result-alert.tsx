@@ -56,6 +56,13 @@ const APPROVE_FAILED: Record<Fate, Outcome> = {
   lapsed: { tone: "danger", title: "Approved, but never sent", body: "The approval ran out." },
   sending: UNCONFIRMED,
   sent: SENT,
+  ended: {
+    tone: "warning",
+    title: "This order is no longer active",
+    body: "Check the ledger for what happened to it.",
+    ledger: true,
+    complete: true,
+  },
   rejected: { tone: "danger", title: "Not approved", body: "Nothing was sent." },
   unknown: UNKNOWN,
 };
@@ -67,6 +74,7 @@ const REJECT_FAILED: Record<Fate, Outcome> = {
   lapsed: { tone: "danger", title: "Not rejected", body: "The approval ran out. Nothing was sent." },
   sending: ALREADY_SENT,
   sent: ALREADY_SENT,
+  ended: ALREADY_SENT,
   rejected: REJECTED,
   unknown: UNKNOWN,
 };

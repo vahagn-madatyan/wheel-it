@@ -106,14 +106,16 @@ export function ChainFootnote({ className }: { className?: string }) {
   );
 }
 
-export function ChainSheet({ row }: { row: StockRow }) {
+export function ChainSheet({ row, label = "Option chain" }: { row: StockRow; label?: string }) {
   const chain = row.chain;
   if (!chain || chain.puts.length === 0) return null;
   const title = `${row.symbol} puts · ${formatExpiry(chain.expiry)}`;
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <Button variant="outline">Option chain</Button>
+        <Button variant="outline" aria-label={`${label} for ${row.symbol}`}>
+          {label}
+        </Button>
       </SheetTrigger>
       <SheetContent
         data-testid="chain-modal"

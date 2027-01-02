@@ -8,7 +8,9 @@ import {
   fail,
   mockApi,
   NOW,
+  ORDERS,
   OVER_BUDGET,
+  POSITIONS,
   prepare,
   STOPPED,
   type Mock,
@@ -87,6 +89,15 @@ const STATES: Scene[] = [
     api: { "GET /api/kill-switch": STOPPED },
   },
   { name: "screener-results", path: "/screener", ready: "result-F", act: screenPuts },
+  {
+    name: "screener-breakdown",
+    path: "/screener",
+    ready: "result-F",
+    act: async (page) => {
+      await screenPuts(page);
+      await page.getByTestId("result-F").getByRole("button", { name: /breakdown/i }).click();
+    },
+  },
   {
     name: "screener-blocked",
     path: "/screener",
@@ -203,6 +214,12 @@ async function audit(page: Page) {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow, "horizontal scrolling").toBe(0);
+  const wide = await page.evaluate(() =>
+    [...document.querySelectorAll("table")]
+      .filter((table) => table.scrollWidth > table.parentElement!.clientWidth)
+      .map((table) => table.getAttribute("aria-label")),
+  );
+  expect(wide, "tables wider than their panel").toEqual([]);
   expect(await smallTargets(page), "targets under 44px").toEqual([]);
   const { violations } = await new AxeBuilder({ page }).analyze();
   expect(violations.map((item) => `${item.id}: ${item.nodes[0]?.target.join(" ")}`)).toEqual([]);
@@ -332,6 +349,174 @@ test.describe("behavior", () => {
     await page.goto("/kill-switch");
     await expect(page.getByTestId("kill-state")).toHaveText("Status unavailable");
     await expect(page.getByText("Trading enabled")).toHaveCount(0);
+  });
+
+  /** Makes the shell read everything again, as it does when the tab comes back into view. */
+  const readAgain = (page: Page) =>
+    page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+
+  test("a reply that was cut off is an error, never an empty answer", async ({ page }) => {
+    const first = APPROVALS[0]!.approval_id;
+    const crashes: Error[] = [];
+    page.on("pageerror", (error) => crashes.push(error));
+    let broken = false;
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/approvals": () => (broken ? "cut off" : { approvals: APPROVALS }),
+      "GET /api/positions": "cut off",
+      [`POST /api/approvals/${first}/approve`]: "cut off",
+    });
+    await page.goto("/positions");
+    await expect(page.getByText("No open positions")).toHaveCount(0);
+    await expect(page.getByTestId("positions").getByRole("alert")).toContainText("could not be read");
+    await page.goto("/approvals");
+    await page.getByTestId(`approve-${first}`).click();
+    await expect(page.getByTestId("approval-error")).toContainText("could not be read");
+    await expect(page.getByText("Paper order sent")).toHaveCount(0);
+    broken = true;
+    await readAgain(page);
+    await expect(page.getByText("Approvals could not be refreshed")).toBeVisible();
+    await expect(page.getByTestId("paper-banner")).toBeVisible();
+    expect(crashes).toEqual([]);
+  });
+
+  test("one failed status read does not hide that trading is stopped", async ({ page }) => {
+    let broken = false;
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/kill-switch": () => (broken ? fail(502, "fetch failed") : STOPPED),
+    });
+    await page.goto("/screener");
+    const alert = page.getByTestId("trading-stopped");
+    await expect(alert).toContainText("Trading stopped");
+    await screenPuts(page);
+    await expect(page.getByTestId("propose-put-F")).toBeEnabled();
+    broken = true;
+    await readAgain(page);
+    await expect(alert).toContainText("Could not refresh this status");
+    await expect(page.getByTestId("propose-put-F")).toBeDisabled();
+  });
+
+  test("a broker outage does not look like an account that was never set up", async ({ page }) => {
+    const down = fail(502, "fetch failed");
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/account": down,
+      "GET /api/positions": down,
+      "GET /api/orders": down,
+      "GET /api/approvals": down,
+    });
+    await page.goto("/");
+    await expect(page.getByText("Account values are unavailable")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Check paper keys" })).toBeVisible();
+    await expect(page.locator(".skeleton")).toHaveCount(0);
+    await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  });
+
+  test("a decision is not lost when the page is left before the answer", async ({ page }) => {
+    const first = APPROVALS[0]!.approval_id;
+    let answer = () => {};
+    const waiting = new Promise<void>((resolve) => (answer = resolve));
+    await prepare(page, "dark");
+    await mockApi(page, {
+      [`POST /api/approvals/${first}/approve`]: async () => {
+        await waiting;
+        return fail(409, "submit refused", ["quote is stale; fail closed"]);
+      },
+    });
+    const tabs = page.getByTestId("mobile-tab-bar");
+    await page.goto("/approvals");
+    await page.getByTestId(`approve-${first}`).click();
+    await tabs.getByRole("link", { name: "Positions" }).click();
+    await expect(page.getByTestId("positions")).toBeVisible();
+    await tabs.getByRole("link", { name: /Approvals/ }).click();
+    await expect(page.getByTestId(`approve-${first}`)).toBeDisabled();
+    await expect(page.getByTestId(`reject-${first}`)).toBeDisabled();
+    answer();
+    await expect(page.getByTestId("approval-error")).toContainText("too old");
+  });
+
+  test("Enter does not confirm a budget nobody typed", async ({ page }) => {
+    const writes = recordWrites(page);
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/account/budget": { confirmed: false, suggested_budget: 10_000 },
+    });
+    await page.goto("/settings");
+    await expect(page.getByTestId("budget-input")).toHaveValue("10,000");
+    await page.getByTestId("budget-input").press("Enter");
+    await expect(page.getByTestId("budget-confirm")).toBeFocused();
+    expect(writes).toEqual([]);
+    await page.getByTestId("budget-input").fill("2,500");
+    await page.getByTestId("budget-input").press("Enter");
+    await expect(page.getByText("Budget confirmed")).toBeVisible();
+    expect(writes).toEqual([
+      { call: "POST /api/account/budget", body: { confirmed: true, budget: 2_500 } },
+    ]);
+  });
+
+  test("contracts and amounts are never cut off", async ({ page }) => {
+    const long = "AAPL270115P00192500";
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/account": { ...OVER_BUDGET, portfolio_value: 2_370_620.84, buying_power: 1_200_000.5 },
+      "GET /api/approvals": { approvals: APPROVALS.map((row) => ({ ...row, symbol: long })) },
+      "GET /api/orders": { orders: ORDERS.map((row) => ({ ...row, symbol: long })) },
+      "GET /api/positions": {
+        positions: [{ ...POSITIONS[2]!, symbol: long }],
+        wheel_state: {},
+      },
+    });
+    const cutOff = () =>
+      page.evaluate(() => {
+        const right = (element: Element) => element.getBoundingClientRect().right;
+        const clipped = [...document.querySelectorAll<HTMLElement>("main *")].filter(
+          (element) =>
+            getComputedStyle(element).textOverflow === "ellipsis" &&
+            element.scrollWidth > element.clientWidth,
+        );
+        const escaped = [...document.querySelectorAll("main .panel, main .hero-panel")].flatMap(
+          (panel) =>
+            [...panel.querySelectorAll(".num")].filter((item) => right(item) > right(panel) + 0.5),
+        );
+        return [...clipped, ...escaped].map((element) => element.textContent);
+      });
+    for (const path of ["/", "/approvals", "/positions", "/ledger"]) {
+      await page.goto(path);
+      await expect(page.locator(".skeleton")).toHaveCount(0);
+      for (const width of [393, 768, 834, 1024, 1180, 1280, 1440]) {
+        await page.setViewportSize({ width, height: 900 });
+        // Some screens swap a table for a list a moment after the window changes size.
+        await expect.poll(cutOff, { message: `${path} at ${width}px` }).toEqual([]);
+      }
+    }
+  });
+
+  test("dialogs stay above the on-screen keyboard", async ({ page }) => {
+    await prepare(page, "dark");
+    await mockApi(page);
+    for (const { width, height, keyboard } of [
+      { width: 393, height: 852, keyboard: 336 },
+      { width: 852, height: 393, keyboard: 209 },
+      { width: 834, height: 1194, keyboard: 398 },
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto("/kill-switch");
+      await openKillDialog(page);
+      // iOS shrinks only the visual viewport. Chromium cannot open a real keyboard here.
+      await page.evaluate((visible) => {
+        Object.defineProperty(window.visualViewport, "height", { value: visible, configurable: true });
+        window.visualViewport!.dispatchEvent(new Event("resize"));
+      }, height - keyboard);
+      await expect
+        .poll(async () => {
+          const box = (await page.getByTestId("kill-confirm").boundingBox())!;
+          return box.y + box.height;
+        })
+        .toBeLessThanOrEqual(height - keyboard);
+      const top = (await page.getByTestId("kill-dialog").boundingBox())!.y;
+      expect(top, "clears the paper banner").toBeGreaterThanOrEqual(32);
+    }
   });
 
   test("dialogs trap focus, start on Cancel and give focus back", async ({ page }) => {

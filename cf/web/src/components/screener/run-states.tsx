@@ -1,7 +1,7 @@
 "use client";
 
 import { FailureAlert } from "@/components/ui/feedback";
-import { ApiError, errorMessages } from "@/lib/api";
+import { errorMessages, isUnclear } from "@/lib/api";
 
 /** Extra help the server's reason does not give. */
 function hintFor(messages: string[], tickers: string[]): string | null {
@@ -26,7 +26,7 @@ export function BlockedScreen({
   tickers: string[];
   onRetry: () => void;
 }) {
-  const refused = error instanceof ApiError && error.status < 500;
+  const refused = !isUnclear(error);
   const hint = hintFor(errorMessages(error), tickers);
   return (
     <FailureAlert

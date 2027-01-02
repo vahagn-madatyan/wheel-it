@@ -1,5 +1,6 @@
 import { decimal, MISSING } from "@/lib/format";
 import type { StockRow } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 export type ScorePart = "premiumScore" | "liquidityScore" | "stabilityScore" | "fundamentalsScore";
 
@@ -38,14 +39,14 @@ export function partScore(row: StockRow, part: ScorePart): number | null {
 }
 
 /** Each part of one stock's score on a 0 to 100 bar. */
-export function ScoreBreakdown({ row }: { row: StockRow }) {
+export function ScoreBreakdown({ row, className }: { row: StockRow; className?: string }) {
   return (
-    <dl className="space-y-4">
+    <dl className={cn("grid content-start gap-4", className)}>
       {SCORE_PARTS.map(({ key, label, basis }) => {
         const score = partScore(row, key);
         const missing = key === "fundamentalsScore" && score === null;
         return (
-          <div key={key} className="grid grid-cols-[1fr_auto] items-baseline gap-x-3 text-body">
+          <div key={key} className="grid grid-cols-[1fr_auto] content-start items-baseline gap-x-3 text-body">
             <dt>{label}</dt>
             <dd className={missing ? "text-muted-foreground" : "num font-semibold"}>
               {missing ? "Unavailable" : score === null ? MISSING : decimal(score, 0)}

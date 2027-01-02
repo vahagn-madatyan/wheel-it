@@ -81,10 +81,10 @@ export function WheelTrack({
   return (
     <dl className={cn("grid grid-cols-3 divide-x divide-divider", className)}>
       {stages.map((stage) => (
-        <div key={stage} className="min-w-0 px-3 py-3 first:pl-(--card-padding) md:px-4">
+        <div key={stage} className="flex min-w-0 flex-col justify-between px-3 py-3 first:pl-(--card-padding) md:px-4">
           <dt className="flex items-center gap-1.5 text-caption text-muted-foreground">
             <WheelGlyph stage={stage} className="size-4" />
-            <span className="truncate">{stage === "call" ? "Call sold" : STAGE_LABEL[stage]}</span>
+            {STAGE_LABEL[stage]}
           </dt>
           <dd className="num mt-1 text-stat">{counts[stage]}</dd>
         </div>

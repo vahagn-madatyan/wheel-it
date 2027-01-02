@@ -137,7 +137,7 @@ export function PutForm({
         <Field label="Preset" hint={PRESET_INFO[preset].hint}>
           {(control) => (
             <Select
-              id={control.id}
+              {...control}
               data-testid="put-preset"
               value={preset}
               onChange={onPreset}

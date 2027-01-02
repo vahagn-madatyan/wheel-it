@@ -12,6 +12,7 @@ export function Select<T extends string>({
   options,
   className,
   "aria-label": ariaLabel,
+  "aria-describedby": describedBy,
   "data-testid": testId,
 }: {
   id?: string;
@@ -20,6 +21,7 @@ export function Select<T extends string>({
   options: Array<{ value: T; label: string }>;
   className?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
   "data-testid"?: string;
 }) {
   return (
@@ -27,6 +29,7 @@ export function Select<T extends string>({
       <SelectPrimitive.Trigger
         id={id}
         aria-label={ariaLabel}
+        aria-describedby={describedBy}
         data-testid={testId}
         className={cn(
           "flex h-11 w-full items-center justify-between gap-2 rounded-control border border-input bg-card px-3",
@@ -50,7 +53,7 @@ export function Select<T extends string>({
               <SelectPrimitive.Item
                 key={option.value}
                 value={option.value}
-                className="relative flex min-h-11 items-center rounded-[8px] pr-3 pl-9 text-body outline-none select-none data-[highlighted]:bg-subtle"
+                className="relative flex min-h-11 items-center rounded-[8px] pr-3 pl-9 text-body select-none focus-visible:-outline-offset-2 data-[highlighted]:bg-subtle"
               >
                 <SelectPrimitive.ItemIndicator className="absolute left-2.5">
                   <Check aria-hidden className="size-4 stroke-2 text-primary" />

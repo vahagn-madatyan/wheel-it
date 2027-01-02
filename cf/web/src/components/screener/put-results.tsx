@@ -20,7 +20,7 @@ import {
 import { CARD_COLUMNS, FirstVisit, NoMatches, Scanning, Skipped } from "@/components/screener/put-states";
 import type { PutRun } from "@/components/screener/run";
 import { BlockedScreen } from "@/components/screener/run-states";
-import { hasFundamentals, SCORE_PARTS, ScoreBreakdown } from "@/components/screener/scores";
+import { hasFundamentals, ScoreBreakdown } from "@/components/screener/scores";
 import { TickerMonogram } from "@/components/domain/contract";
 import { ScoreRing } from "@/components/domain/rings";
 import { Card } from "@/components/ui/card";
@@ -32,7 +32,7 @@ import { formatExpiry } from "@/lib/occ";
 import type { StockRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-/** Beside the 320px panel, eight columns only fit from here. Narrower screens get cards. */
+/** Beside the 320px panel, the table only fits from here. Narrower screens get cards. */
 const TABLE_WIDTH = "(min-width: 1420px)";
 
 export function matches(count: number): string {
@@ -104,7 +104,7 @@ export function PutResults({
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: "wheelScore", label: "Score" },
-  { value: "premiumScore", label: "Premium" },
+  { value: "premiumYield", label: "Estimated premium" },
   { value: "liquidityScore", label: "Liquidity" },
   { value: "stabilityScore", label: "Stability" },
   { value: "fundamentalsScore", label: "Fundamentals" },
@@ -210,32 +210,13 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 
 function TableNotes({ rows }: { rows: StockRow[] }) {
   return (
-    <div className="border-t border-divider">
-      <Disclosure
-        label="How scores work"
-        triggerClassName="min-h-13 px-(--card-padding) focus-visible:-outline-offset-2"
-        contentClassName="px-(--card-padding) pb-(--card-padding) text-secondary"
-      >
-        <dl className="grid grid-cols-2 gap-x-8 gap-y-4">
-          {SCORE_PARTS.map(({ key, label, basis }) => (
-            <div key={key}>
-              <dt className="font-medium">{label}</dt>
-              <dd className="mt-0.5 text-pretty text-muted-foreground">{basis}</dd>
-            </div>
-          ))}
-        </dl>
-        <p className="mt-4 text-muted-foreground">
-          Each part runs from 0 to 100. The preset decides how much each one counts.
-        </p>
-      </Disclosure>
-      <div className="px-(--card-padding) pb-(--card-padding)">
-        {!rows.every(hasFundamentals) && (
-          <p className="mb-1 text-secondary text-pretty text-muted-foreground">
-            Where fundamentals are unavailable, the total uses a neutral 50 in their place.
-          </p>
-        )}
-        <DataNotes rows={rows} />
-      </div>
+    <div className="space-y-1 border-t border-divider p-(--card-padding) pt-4">
+      <p className="text-secondary text-pretty text-muted-foreground">
+        Scores run from 0 to 100, and the preset decides how much each part counts.
+        {!rows.every(hasFundamentals) &&
+          " Where fundamentals are unavailable, the total uses a neutral 50 in their place."}
+      </p>
+      <DataNotes rows={rows} />
     </div>
   );
 }

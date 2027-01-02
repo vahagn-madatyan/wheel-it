@@ -33,7 +33,9 @@ export function parseOcc(symbol: string | null | undefined): OptionContract | nu
 
 /** `$380`, `$12.50`, `$7.125`. */
 export function formatStrike(strike: number): string {
-  const digits = Number.isInteger(strike) ? 0 : Number.isInteger(strike * 100) ? 2 : 3;
+  // In tenths of a cent, because 4.89 * 100 is not a whole number in floating point.
+  const mils = Math.round(strike * 1000);
+  const digits = mils % 1000 === 0 ? 0 : mils % 10 === 0 ? 2 : 3;
   return `$${strike.toLocaleString("en-US", {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,

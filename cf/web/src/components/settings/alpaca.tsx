@@ -25,7 +25,7 @@ export function AlpacaSection() {
   const keys = useResource<KeyStatus>("/api/keys/status");
   const features = useResource<Features>("/api/features");
   const [notice, setNotice] = useState<(Notice & { at: Place }) | null>(null);
-  /** The Alpaca Connect result is old news once the user changes something here. */
+  /** The sign-in result is old news once the user changes something here. */
   const [acted, setActed] = useState(false);
 
   const providers = keys.error ? undefined : keys.data?.providers;
@@ -36,7 +36,7 @@ export function AlpacaSection() {
   const hasSecret = masked.has("secret_key");
   const connected = masked.has("oauth_token");
   const usable = connected || (hasKey && hasSecret);
-  const what = [(hasKey || hasSecret) && "paper keys", connected && "Alpaca Connect sign-in"]
+  const what = [(hasKey || hasSecret) && "paper keys", connected && "Alpaca sign-in"]
     .filter(Boolean)
     .join(" and ");
   const connectOffered = features.data?.alpaca_oauth === true;
@@ -109,9 +109,9 @@ export function AlpacaSection() {
           </div>
           <NoticeSlot notice={noticeAt("save")} />
           {known && connectOffered && (
-            <ActionRow title="Alpaca Connect" text="Sign in at Alpaca instead of pasting keys.">
+            <ActionRow title="Connect Alpaca" text="Sign in at Alpaca instead of pasting keys.">
               <Button asChild variant="outline">
-                <Link href="/connect/alpaca">Open Alpaca Connect</Link>
+                <Link href="/connect/alpaca">Connect Alpaca</Link>
               </Button>
             </ActionRow>
           )}
@@ -130,7 +130,7 @@ export function AlpacaSection() {
 const LABELS = [
   ["api_key", "Paper API key"],
   ["secret_key", "Paper secret"],
-  ["oauth_token", "Alpaca Connect"],
+  ["oauth_token", "Alpaca sign-in"],
 ] as const;
 
 function SavedKeys({
@@ -218,7 +218,7 @@ function SavedKeys({
       )}
       {connected && complete && (
         <p className="mt-3 text-secondary text-muted-foreground">
-          Alpaca Connect is used instead of the paper keys while both are saved.
+          Your Alpaca sign-in is used instead of the paper keys while both are saved.
         </p>
       )}
     </div>
@@ -228,18 +228,18 @@ function SavedKeys({
 const CONNECT: Record<"saved" | "failed" | "failedKept", Notice> = {
   saved: {
     tone: "success",
-    title: "Alpaca Connect is saved",
+    title: "Your Alpaca sign-in is saved",
     text: "Wheel now uses it for your paper account.",
   },
   failed: {
     tone: "danger",
-    title: "Alpaca Connect did not finish",
-    text: "No sign-in was saved. Start it again, or use paper keys.",
+    title: "The Alpaca sign-in did not finish",
+    text: "Nothing was saved. Start it again, or use paper keys.",
   },
   failedKept: {
     tone: "danger",
-    title: "Alpaca Connect did not finish",
-    text: "Your earlier Alpaca Connect sign-in is still saved.",
+    title: "The Alpaca sign-in did not finish",
+    text: "Your earlier sign-in is still saved.",
   },
 };
 

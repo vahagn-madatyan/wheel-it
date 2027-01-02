@@ -3,7 +3,7 @@ import { KeyInput, type Notice } from "@/components/settings/section";
 import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { refreshAfterKeyChange, storeKey } from "@/lib/actions";
-import { errorMessages } from "@/lib/api";
+import { errorMessages, isUnclear } from "@/lib/api";
 
 /**
  * Saves the paper key, then the secret. The server stores one value per request, so the first
@@ -17,7 +17,7 @@ export function AlpacaKeyForm({
 }: {
   hasKey: boolean;
   hasSecret: boolean;
-  /** Alpaca Connect is saved, so the keys are optional. */
+  /** An Alpaca sign-in is saved, so the keys are optional. */
   connected: boolean;
   onResult: (notice: Notice | null) => void;
 }) {
@@ -62,18 +62,26 @@ export function AlpacaKeyForm({
         text: "Press Verify to check them with Alpaca.",
       };
     } catch (error) {
-      result = {
-        tone: "danger",
-        title: keySaved
-          ? "Only the paper API key was saved"
-          : `The paper ${newKey ? "API key" : "secret"} could not be saved`,
-        reasons: errorMessages(error),
-        text: keySaved
-          ? "The paper secret was not saved. Save it again: the two only work as a pair."
-          : newKey && newSecret
-            ? "The paper secret was not sent."
-            : undefined,
-      };
+      const failed = newKey && !keySaved ? "paper API key" : "paper secret";
+      const unsent = newKey && !keySaved && newSecret ? "The paper secret was not sent." : "";
+      const reasons = errorMessages(error);
+      if (isUnclear(error)) {
+        result = {
+          tone: "warning",
+          title: "No clear answer from the server",
+          reasons,
+          text: `The ${failed} may not have been saved. Save it again. ${unsent}`,
+        };
+      } else if (keySaved) {
+        result = {
+          tone: "danger",
+          title: "Only the paper API key was saved",
+          reasons,
+          text: "The paper secret was not saved. Save it again: the two only work as a pair.",
+        };
+      } else {
+        result = { tone: "danger", title: `The ${failed} could not be saved`, reasons, text: unsent };
+      }
     }
     await refreshAfterKeyChange();
     onResult(result);
@@ -86,7 +94,7 @@ export function AlpacaKeyForm({
       {replacing ? (
         <Intro title="Replace keys" text="A field you leave blank keeps its saved value." />
       ) : empty && connected ? (
-        <Intro title="Add paper keys" text="Not needed while Alpaca Connect is saved." />
+        <Intro title="Add paper keys" text="Not needed while your Alpaca sign-in is saved." />
       ) : empty ? (
         <Intro text="Create a key and secret in the Alpaca dashboard with your paper account selected." />
       ) : null}
@@ -96,6 +104,7 @@ export function AlpacaKeyForm({
             <KeyInput
               {...control}
               ref={keyInput}
+              type="password"
               data-testid="alpaca-key"
               name="alpaca-paper-id"
               value={key}

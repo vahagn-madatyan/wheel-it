@@ -18,9 +18,7 @@ export function CapitalGauge({
     <div className={className}>
       <div className="flex items-baseline justify-between gap-3">
         <span className={cn("num text-stat", over && "text-loss")}>{label}</span>
-        <span className="text-secondary text-muted-foreground">
-          {over ? "over budget" : "of budget used"}
-        </span>
+        <span className="text-secondary text-muted-foreground">of budget used</span>
       </div>
       <div
         role="meter"
@@ -42,7 +40,7 @@ export function CapitalGauge({
           ["Budget", money(budget)],
           over
             ? ["Over by", money(atRisk - budget)]
-            : ["Left for new puts", money(budget - atRisk)],
+            : ["Under budget by", money(budget - atRisk)],
         ].map(([term, value]) => (
           <div key={term} className="flex items-baseline justify-between gap-4 py-2.5 last:pb-0">
             <dt className="text-muted-foreground">{term}</dt>

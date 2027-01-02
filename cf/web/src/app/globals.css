@@ -167,6 +167,13 @@
     text-size-adjust: 100%;
   }
 
+  /* On phones the "Trading stopped" alert sticks below the top bar: 56px + 68px + a 12px gap. */
+  @media (max-width: 767px) {
+    html:has([data-testid="trading-stopped"]) {
+      scroll-padding-top: calc(var(--banner-height) + 136px);
+    }
+  }
+
   body {
     background: var(--background);
     color: var(--foreground);
@@ -196,6 +203,11 @@
   :focus-visible {
     outline: 2px solid var(--primary);
     outline-offset: 2px;
+  }
+
+  /* Pressing a chart for its tooltip also focuses it. Only keyboard focus draws the ring. */
+  .recharts-surface:focus:not(:focus-visible) {
+    outline: none;
   }
 
   ::selection {
@@ -274,10 +286,10 @@
     .sheet-surface[data-desktop="center"] {
       inset: auto;
       left: 50%;
-      top: calc(50% + var(--banner-height) / 2);
+      top: calc(50% + var(--banner-height) / 2 - var(--keyboard-inset, 0px) / 2);
       width: min(480px, calc(100vw - 48px));
       padding-inline: 0;
-      max-height: calc(100dvh - var(--banner-height) - 48px);
+      max-height: calc(100dvh - var(--banner-height) - var(--keyboard-inset, 0px) - 16px);
       translate: -50% -50%;
       border: 1px solid var(--divider);
       border-radius: var(--radius-sheet);
@@ -403,6 +415,6 @@
   }
 
   .spin {
-    animation-duration: 2.4s !important;
+    animation: none !important;
   }
 }

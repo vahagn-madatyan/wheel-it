@@ -33,7 +33,11 @@ export default function PayoffPlot({ payoff }: { payoff: Payoff }) {
   const label = { fontSize: 12, fontWeight: 600, fill: "var(--foreground)" };
   return (
     <ResponsiveContainer width="100%" height="100%">
-      <AreaChart data={points} margin={{ top: 24, right: 8, bottom: 0, left: 0 }}>
+      <AreaChart
+        aria-label="Estimated profit or loss at expiration"
+        data={points}
+        margin={{ top: 24, right: 8, bottom: 0, left: 0 }}
+      >
         <defs>
           <linearGradient id={`${id}-stroke`} x1="0" y1="0" x2="0" y2="1">
             <stop offset={split} stopColor="var(--gain)" />
@@ -120,7 +124,7 @@ export default function PayoffPlot({ payoff }: { payoff: Payoff }) {
             fill="var(--card)"
             stroke="var(--foreground)"
             strokeWidth={2}
-            label={{ value: `Breakeven ${formatStrike(zero)}`, position: "left", dy: -12, ...label }}
+            label={{ value: `Breakeven ${money(zero)}`, position: "left", dy: -12, ...label }}
           />
         )}
       </AreaChart>

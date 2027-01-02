@@ -1,17 +1,25 @@
 "use client";
 
 /* Column sorting adapted from wheel-it-screener `src/components/main/ResultsTable.tsx` (Apache-2.0). See THIRD_PARTY_NOTICES.md. */
+import { ChevronDown } from "lucide-react";
+import { Fragment, useId, useState } from "react";
 import { ChainSheet } from "@/components/screener/chain";
 import { ProposalOutcome, ProposeButton, type ProposalState } from "@/components/screener/proposal";
-import { partScore, SCORE_PARTS, type ScorePart } from "@/components/screener/scores";
+import { partScore, ScoreBreakdown, type ScorePart } from "@/components/screener/scores";
 import { TickerMonogram } from "@/components/domain/contract";
 import { ScoreRing } from "@/components/domain/rings";
 import { Table, Td, Th, type SortDirection } from "@/components/ui/table";
-import { decimal, MISSING, money, percent, plural } from "@/lib/format";
+import { MISSING, money, percent, plural } from "@/lib/format";
 import { formatExpiry } from "@/lib/occ";
 import type { StockRow } from "@/lib/types";
 
-export type SortKey = "symbol" | "price" | "wheelScore" | "earningsDays" | ScorePart;
+export type SortKey =
+  | "symbol"
+  | "price"
+  | "wheelScore"
+  | "premiumYield"
+  | "earningsDays"
+  | ScorePart;
 
 export interface Sort {
   key: SortKey;
@@ -22,7 +30,7 @@ const COLUMNS: Array<{ key: SortKey; label: string }> = [
   { key: "symbol", label: "Stock" },
   { key: "price", label: "Price" },
   { key: "wheelScore", label: "Score" },
-  ...SCORE_PARTS,
+  { key: "premiumYield", label: "Est. premium" },
   { key: "earningsDays", label: "Earnings" },
 ];
 
@@ -40,7 +48,9 @@ function nextSort(sort: Sort, key: SortKey): Sort {
 
 function sortValue(row: StockRow, key: SortKey): string | number | null {
   if (key === "symbol") return row.symbol;
-  if (key === "price" || key === "wheelScore" || key === "earningsDays") return row[key] ?? null;
+  if (key === "price" || key === "wheelScore" || key === "premiumYield" || key === "earningsDays") {
+    return row[key] ?? null;
+  }
   return partScore(row, key);
 }
 
@@ -61,6 +71,7 @@ export function earningsWhen(row: StockRow): string {
   return row.earningsDays === 0 ? "today" : `in ${plural(row.earningsDays, "day")}`;
 }
 
+/** One row per stock. The score opens its four parts under the row. */
 export function ResultsTable({
   rows,
   sort,
@@ -80,7 +91,7 @@ export function ResultsTable({
             <Th
               key={key}
               align={key === "symbol" ? "left" : "right"}
-              // Only the active column shows an arrow. Eight of them would not fit.
+              // Only the active column shows an arrow. Five of them would not fit.
               className="px-2 [&:not([aria-sort])_svg]:hidden"
               sorted={sort.key === key ? sort.direction : null}
               onSort={() => onSort(nextSort(sort, key))}
@@ -88,70 +99,92 @@ export function ResultsTable({
               {label}
             </Th>
           ))}
+          <Th className="px-2">
+            <span className="sr-only">Actions</span>
+          </Th>
         </tr>
       </thead>
-      {sortRows(rows, sort).map((row) => (
-        <tbody
-          key={row.symbol}
-          data-testid={`result-${row.symbol}`}
-          className="border-b border-divider last:border-b-0"
-        >
-          <tr>
-            <Td className="px-2 pt-4">
-              <div className="flex items-center gap-3">
-                <TickerMonogram ticker={row.symbol} />
-                <div className="min-w-0">
-                  <div className="text-body font-semibold">{row.symbol}</div>
-                  <div
-                    title={row.name}
-                    className="max-w-34 truncate text-secondary text-muted-foreground min-[1440px]:max-w-40"
-                  >
-                    {row.name}
-                  </div>
-                </div>
-              </div>
-            </Td>
-            <Td align="right" className="px-2 pt-4">
-              {money(row.price)}
-            </Td>
-            <Td align="right" className="px-2 pt-4">
-              <ScoreRing score={row.wheelScore} className="size-11 [&>svg]:size-11" />
-            </Td>
-            {SCORE_PARTS.map(({ key }) => {
-              const score = partScore(row, key);
-              return (
-                <Td key={key} align="right" className="px-2 pt-4">
-                  {score !== null ? (
-                    decimal(score, 0)
-                  ) : (
-                    <span className="text-muted-foreground">
-                      {key === "fundamentalsScore" ? "Unavailable" : MISSING}
-                    </span>
-                  )}
-                </Td>
-              );
-            })}
-            <Td align="right" className="px-2 pt-4 whitespace-nowrap">
-              {row.earningsDate ? formatExpiry(row.earningsDate) : MISSING}
-              <div className="text-secondary text-muted-foreground">{earningsWhen(row)}</div>
-            </Td>
-          </tr>
-          <tr>
-            <Td colSpan={COLUMNS.length} className="px-2 pt-1 pb-4">
-              <div className="flex items-center gap-3 pl-12">
-                <p className="num mr-auto text-secondary text-muted-foreground">
-                  Estimated premium{" "}
-                  <span className="font-medium text-foreground">{percent(row.premiumYield)}</span> a
-                  year
-                </p>
-                <ChainSheet row={row} />
-                <ProposeButton symbol={row.symbol} choice="put" proposal={proposal} />
-              </div>
-              <ProposalOutcome symbol={row.symbol} proposal={proposal} className="mt-4 ml-12" />
-            </Td>
-          </tr>
-        </tbody>
-      ))}
+      <tbody>
+        {sortRows(rows, sort).map((row) => (
+          <ResultRow key={row.symbol} row={row} proposal={proposal} />
+        ))}
+      </tbody>
     </Table>
+  );
+}
+
+const cell = "px-2 py-1.5";
+
+function ResultRow({ row, proposal }: { row: StockRow; proposal: ProposalState }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const answered = proposal.outcome?.symbol === row.symbol;
+  return (
+    <Fragment>
+      <tr className="border-t border-divider" data-testid={`result-${row.symbol}`}>
+        <Td className={cell}>
+          <div className="flex items-center gap-3">
+            <TickerMonogram ticker={row.symbol} />
+            <div className="min-w-0">
+              <div className="text-body font-semibold">{row.symbol}</div>
+              <div
+                title={row.name}
+                className="max-w-34 truncate text-secondary text-muted-foreground min-[1560px]:max-w-48"
+              >
+                {row.name}
+              </div>
+            </div>
+          </div>
+        </Td>
+        <Td align="right" className={cell}>
+          {money(row.price)}
+        </Td>
+        <Td align="right" className={cell}>
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={open ? id : undefined}
+            onClick={() => setOpen(!open)}
+            className="inline-flex items-center gap-1 rounded-control align-middle text-muted-foreground transition-colors duration-140 hover:text-foreground"
+          >
+            <ScoreRing score={row.wheelScore} className="size-11 text-foreground [&>svg]:size-11" />
+            <span className="sr-only">, breakdown for {row.symbol}</span>
+            <ChevronDown
+              aria-hidden
+              data-state={open ? "open" : "closed"}
+              className="disclosure-chevron size-4 stroke-2"
+            />
+          </button>
+        </Td>
+        <Td align="right" className={cell}>
+          {percent(row.premiumYield)}
+          <div className="text-secondary text-muted-foreground">a year</div>
+        </Td>
+        <Td align="right" className={`${cell} whitespace-nowrap`}>
+          {row.earningsDate ? formatExpiry(row.earningsDate) : MISSING}
+          <div className="text-secondary text-muted-foreground">{earningsWhen(row)}</div>
+        </Td>
+        <Td className={cell}>
+          <div className="flex justify-end gap-2">
+            <ChainSheet row={row} label="Chain" />
+            <ProposeButton symbol={row.symbol} choice="put" proposal={proposal} />
+          </div>
+        </Td>
+      </tr>
+      {open && (
+        <tr id={id}>
+          <Td colSpan={COLUMNS.length + 1} className="px-2 pt-2 pb-5">
+            <ScoreBreakdown row={row} className="grid-cols-[1fr_1fr_1fr_180px] gap-x-6 pl-12" />
+          </Td>
+        </tr>
+      )}
+      {answered && (
+        <tr>
+          <Td colSpan={COLUMNS.length + 1} className="px-2 pt-2 pb-4">
+            <ProposalOutcome symbol={row.symbol} proposal={proposal} className="ml-12" />
+          </Td>
+        </tr>
+      )}
+    </Fragment>
   );
 }

@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, Loading, Skeleton } from "@/components/ui/feedback";
 import { Field } from "@/components/ui/field";
 import { refreshAfterKeyChange, storeKey } from "@/lib/actions";
-import { errorMessages } from "@/lib/api";
+import { errorMessages, isUnclear } from "@/lib/api";
 import { useResource } from "@/lib/resource";
 import type { KeyStatus } from "@/lib/types";
 
@@ -100,8 +100,13 @@ function FinnhubKeyForm({
       };
     } catch (error) {
       result = {
-        tone: "danger",
-        title: "The Finnhub key could not be saved",
+        ...(isUnclear(error)
+          ? {
+              tone: "warning",
+              title: "No clear answer from the server",
+              text: "The Finnhub key may not have been saved. Save it again.",
+            }
+          : { tone: "danger", title: "The Finnhub key could not be saved" }),
         reasons: errorMessages(error),
       };
     }

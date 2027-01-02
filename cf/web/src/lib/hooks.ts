@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 
 export function useMediaQuery(query: string): boolean {
   return useSyncExternalStore(
@@ -57,13 +57,12 @@ export function useTheme(): { theme: Theme; setTheme: (next: Theme) => void } {
 /**
  * iOS Safari lays the keyboard over fixed elements without resizing them. This publishes the
  * covered height as `--keyboard-inset` on the element so a sheet can lift itself above it.
+ * It is a callback ref because a sheet's element only exists while the sheet is open.
  */
-export function useKeyboardInset<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
-  useEffect(() => {
+export function useKeyboardInset() {
+  return useCallback((element: HTMLElement | null) => {
     const viewport = window.visualViewport;
-    const element = ref.current;
-    if (!viewport || !element) return;
+    if (!element || !viewport) return;
     const update = () => {
       // Pinch zoom also shrinks the visual viewport; only react at normal scale.
       const covered =
@@ -78,5 +77,4 @@ export function useKeyboardInset<T extends HTMLElement>() {
       viewport.removeEventListener("scroll", update);
     };
   }, []);
-  return ref;
 }

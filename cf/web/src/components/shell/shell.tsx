@@ -12,6 +12,7 @@ import { WheelGlyph } from "@/components/domain/wheel";
 import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/toaster";
 import { Tooltip, TooltipProvider } from "@/components/ui/tooltip";
+import { useMediaQuery } from "@/lib/hooks";
 import { stopReason } from "@/lib/labels";
 import { usePolling } from "@/lib/resource";
 import { cn } from "@/lib/utils";
@@ -121,7 +122,7 @@ function SideNav({ pathname }: { pathname: string }) {
         <div className="hidden min-w-0 flex-1 lg:block">
           <AccountMenu />
         </div>
-        <ThemeToggle className="hidden md:inline-flex lg:size-11" />
+        <ThemeToggle className="hidden w-full text-muted-foreground md:inline-flex lg:size-11 [&_svg]:size-[18px]" />
       </div>
     </aside>
   );
@@ -153,7 +154,13 @@ function SideLink({ item, active, count }: { item: NavItem; active: boolean; cou
 
 /** Labels are already visible in the full sidebar, so the tooltip only helps the icon rail. */
 function RailTooltip({ label, children }: { label: string; children: ReactNode }) {
-  return <Tooltip label={<span className="lg:sr-only">{label}</span>}>{children}</Tooltip>;
+  const full = useMediaQuery("(min-width: 1024px)");
+  const [open, setOpen] = useState(false);
+  return (
+    <Tooltip label={label} open={open && !full} onOpenChange={setOpen}>
+      {children}
+    </Tooltip>
+  );
 }
 
 function Brand() {
@@ -170,11 +177,11 @@ function Brand() {
 }
 
 function MobileBar({ pathname }: { pathname: string }) {
-  const { state } = useTradingState();
+  const { lastKnownStopped } = useTradingState();
   return (
     <header className="sticky top-(--banner-height) z-40 flex h-14 items-center justify-between border-b border-divider bg-background pr-[calc(var(--gutter)+var(--safe-right))] pl-[calc(var(--gutter)+var(--safe-left))] md:hidden">
       <Brand />
-      {state !== "stopped" && pathname !== "/kill-switch" && (
+      {!lastKnownStopped && pathname !== "/kill-switch" && (
         <Button asChild variant="danger-outline" className="px-3">
           <Link href="/kill-switch">
             <OctagonPause aria-hidden />
@@ -186,10 +193,11 @@ function MobileBar({ pathname }: { pathname: string }) {
   );
 }
 
-/** Shown on every route while trading is stopped. */
+/** Shown on every route while trading is stopped. One failed status read does not remove it. */
 function StoppedAlert({ pathname }: { pathname: string }) {
-  const { state, reason } = useTradingState();
-  if (state !== "stopped") return null;
+  const { state, reason, lastKnownStopped } = useTradingState();
+  if (!lastKnownStopped) return null;
+  const detail = state === "unknown" ? "Could not refresh this status." : reason && stopReason(reason);
   return (
     <div
       role="alert"
@@ -199,7 +207,7 @@ function StoppedAlert({ pathname }: { pathname: string }) {
       <OctagonPause aria-hidden className="size-5 shrink-0 stroke-[1.75] text-loss" />
       <div className="min-w-0 flex-1 py-1.5">
         <p className="text-body font-semibold">Trading stopped</p>
-        {reason && <p className="truncate text-secondary text-muted-foreground">{stopReason(reason)}</p>}
+        {detail && <p className="truncate text-secondary text-muted-foreground">{detail}</p>}
       </div>
       {pathname !== "/kill-switch" && (
         <Button asChild variant="danger-outline" className="px-3">
@@ -223,7 +231,10 @@ function BottomTabs({ pathname }: { pathname: string }) {
     cn(
       "relative flex h-14 w-full flex-col items-center justify-center gap-1 text-caption font-medium",
       "focus-visible:-outline-offset-2",
-      active ? "text-primary" : "text-muted-foreground",
+      // The bar marks the current tab without relying on color.
+      active
+        ? "text-primary before:absolute before:inset-x-4 before:top-0 before:h-0.5 before:rounded-full before:bg-primary"
+        : "text-muted-foreground",
     );
   return (
     <>

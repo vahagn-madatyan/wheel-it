@@ -6,18 +6,12 @@ import { BudgetSection } from "@/components/settings/budget";
 import { FinnhubSection } from "@/components/settings/finnhub";
 import { RiskLimitsSection } from "@/components/settings/risk-limits";
 import { SECTIONS, useCurrentSection, type SectionId } from "@/components/settings/use-sections";
-import { useTradingState } from "@/components/shell/status";
 import { cn } from "@/lib/utils";
 
 export function Settings() {
   const current = useCurrentSection();
-  const stopped = useTradingState().state === "stopped";
   return (
-    <div
-      data-testid="settings"
-      // On phones the trading stopped alert sticks below the top bar, so linked sections land lower.
-      className={cn("max-w-[960px]", stopped && "max-md:**:scroll-mt-16")}
-    >
+    <div data-testid="settings" className="max-w-[960px]">
       <PageHeader title="Settings" />
       <div className="lg:grid lg:grid-cols-[176px_minmax(0,1fr)] lg:gap-8">
         <SectionIndex current={current} />

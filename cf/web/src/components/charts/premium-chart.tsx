@@ -54,7 +54,10 @@ export function PremiumChart({ orders, className }: { orders: Order[]; className
         {plotted.length > 0 ? (
           <>
             <div className="mt-4 h-48 lg:h-56">
-              <PremiumPlot buckets={summary.buckets} />
+              <PremiumPlot
+                buckets={summary.buckets}
+                label={`Estimated premium by ${summary.unit}`}
+              />
             </div>
             <Disclosure label="Show as table" className="mt-2">
               <table className="w-full text-secondary">

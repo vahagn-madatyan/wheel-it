@@ -22,7 +22,7 @@ import { clock, MISSING, money, plural, quantity, shortWhen } from "@/lib/format
 import { useNow } from "@/lib/hooks";
 import { actionLabel } from "@/lib/labels";
 import { expirationText, optionLabel, underlyingOf } from "@/lib/occ";
-import { useResource, type Resource } from "@/lib/resource";
+import { usePolling, useResource, type Resource } from "@/lib/resource";
 import type {
   Account,
   Approval,
@@ -33,8 +33,12 @@ import type {
 import { cn } from "@/lib/utils";
 import { mergePositions, type WheelRow } from "@/lib/wheel";
 
+/** The shell already polls approvals. Without these, old money values would sit beside them. */
+const POLL = ["/api/account", "/api/positions", "/api/orders"] as const;
+
 export function Dashboard() {
   const account = useResource<Account>("/api/account");
+  usePolling(POLL, 30_000);
   return (
     <div data-testid="dashboard">
       <h1 className="sr-only">Dashboard</h1>
@@ -69,7 +73,7 @@ function OverBudget({ account }: { account: Resource<Account> }) {
     <Alert
       tone="danger"
       data-testid="exposure-warning"
-      className="mb-6"
+      className="mb-6 lg:mb-8"
       title={
         <span className="num">
           {money(data.capital_at_risk - data.budget)} over your {money(data.budget)} budget
@@ -81,7 +85,8 @@ function OverBudget({ account }: { account: Resource<Account> }) {
         </Button>
       }
     >
-      New puts are refused until capital at risk is back under budget.
+      This does not stop new orders. Your budget limits what new orders can commit, not what you
+      already hold.
     </Alert>
   );
 }
@@ -90,7 +95,7 @@ function Hero({ account, className }: { account: Resource<Account>; className?: 
   const data = current(account);
   return (
     <section aria-labelledby="portfolio" className={cn("hero-panel min-w-0", className)}>
-      <div className="flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
+      <div className="flex flex-col gap-6 lg:flex-row lg:flex-wrap lg:items-start lg:justify-between">
         <div>
           <h2 id="portfolio" className="text-body text-muted-foreground">
             Portfolio value
@@ -127,6 +132,7 @@ function Hero({ account, className }: { account: Resource<Account>; className?: 
           tone="warning"
           title="Account values are unavailable"
           error={account.error}
+          otherwiseFix={{ href: "/settings#alpaca", label: "Check paper keys" }}
           retry={account.reload}
           retrying={account.fetching}
         />
@@ -232,7 +238,7 @@ function ApprovalsPanel() {
           <p>Nothing is waiting for you.</p>
         </div>
       ) : (
-        <ul className="mt-2 divide-y divide-divider">
+        <ul className="mt-2 divide-y divide-divider lg:pb-2">
           {pending.slice(0, 3).map((row) => (
             <PendingRow key={row.approval_id} row={row} now={now} />
           ))}
@@ -250,22 +256,19 @@ function ApprovalsPanel() {
 function PendingRow({ row, now }: { row: Approval; now: number }) {
   const left = Date.parse(row.expires_at) - now;
   return (
-    <li className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3">
+    <li className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3 lg:min-h-12 lg:py-1">
       <TickerMonogram ticker={underlyingOf(row.symbol)} />
       <div className="min-w-0 flex-1">
-        <OptionLabel symbol={row.symbol} className="block truncate text-body font-medium" />
-        <span className="num mt-0.5 block text-secondary text-muted-foreground">
-          {actionLabel(row.intent_type)} · {money(row.limit_price)}
-        </span>
+        <OptionLabel symbol={row.symbol} className="block text-body font-medium text-balance" />
+        <div className="num mt-0.5 flex flex-wrap justify-between gap-x-3 text-secondary text-muted-foreground">
+          <span>
+            {actionLabel(row.intent_type)} · {money(row.limit_price)}
+          </span>
+          <span className={cn(left < 120_000 && "font-semibold text-warning")}>
+            {clock(left)} left
+          </span>
+        </div>
       </div>
-      <span
-        className={cn(
-          "num shrink-0 text-right text-secondary",
-          left < 120_000 ? "font-semibold text-warning" : "text-muted-foreground",
-        )}
-      >
-        {clock(left)} left
-      </span>
     </li>
   );
 }
@@ -315,13 +318,13 @@ function PositionsPanel() {
       ) : (
         <>
           <WheelTrack counts={counts} className="mt-3 border-y border-divider" />
-          <ul className="divide-y divide-divider">
+          <ul className="divide-y divide-divider lg:pb-2">
             {rows.slice(0, 6).map((row) => {
               const expiry = row.options[0]?.contract?.expiry;
               return (
                 <li
                   key={row.underlying}
-                  className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3"
+                  className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3 lg:min-h-12 lg:py-1"
                 >
                   <TickerMonogram ticker={row.underlying} />
                   <div className="min-w-0 flex-1">
@@ -330,7 +333,7 @@ function PositionsPanel() {
                       <WheelStage stage={row.stage} />
                     </div>
                     <div className="num mt-0.5 flex items-baseline justify-between gap-3 text-secondary text-muted-foreground">
-                      <span className="truncate">{holding(row)}</span>
+                      <span className="min-w-0 text-pretty">{holding(row)}</span>
                       {expiry && <span className="shrink-0">{expirationText(expiry)}</span>}
                     </div>
                   </div>
@@ -368,11 +371,11 @@ function ActivityPanel() {
           <p>Orders appear here after you propose a trade.</p>
         </div>
       ) : (
-        <ul className="mt-2 divide-y divide-divider">
+        <ul className="mt-2 divide-y divide-divider lg:pb-2">
           {recent.map((order) => (
             <li
               key={order.clientOrderId}
-              className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3"
+              className="flex min-h-16 items-center gap-3 px-(--card-padding) py-3 lg:min-h-12 lg:py-1"
             >
               <OrderSummary order={order} when={shortWhen(order.createdAt)} />
             </li>

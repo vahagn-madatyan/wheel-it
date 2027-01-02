@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { NativeSelect } from "@/components/ui/field";
+import { Tooltip } from "@/components/ui/tooltip";
 import { currentUser, setCurrentUser } from "@/lib/api";
 import { useTheme } from "@/lib/hooks";
 import { useResource } from "@/lib/resource";
@@ -33,6 +34,19 @@ export function useAccountName(): { name: string; local: boolean } {
   return { name: me.loading ? "Account" : name, local };
 }
 
+/** An email that wraps before the @ when it does not fit on one line. */
+export function AccountName({ name }: { name: string }) {
+  const at = name.indexOf("@");
+  if (at < 0) return name;
+  return (
+    <>
+      {name.slice(0, at)}
+      <wbr />
+      {name.slice(at)}
+    </>
+  );
+}
+
 const avatar = (
   <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-subtle text-muted-foreground">
     <UserRound aria-hidden className="size-4 stroke-[1.75]" />
@@ -50,7 +64,13 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
     return (
       <div className={row} title={name}>
         {avatar}
-        <span className={compact ? "sr-only" : "min-w-0 flex-1 truncate"}>{name}</span>
+        <span
+          className={
+            compact ? "sr-only" : "line-clamp-4 min-w-0 flex-1 text-secondary [overflow-wrap:anywhere]"
+          }
+        >
+          <AccountName name={name} />
+        </span>
       </div>
     );
   }
@@ -107,15 +127,17 @@ export function ThemeToggle({ className }: { className?: string }) {
   const { theme, setTheme } = useTheme();
   const next = theme === "dark" ? "light" : "dark";
   return (
-    <Button
-      variant="ghost"
-      size="icon"
-      data-testid="theme-toggle"
-      aria-label={`Use ${next} theme`}
-      onClick={() => setTheme(next)}
-      className={className}
-    >
-      {next === "light" ? <Sun aria-hidden /> : <Moon aria-hidden />}
-    </Button>
+    <Tooltip label={`Use ${next} theme`}>
+      <Button
+        variant="ghost"
+        size="icon"
+        data-testid="theme-toggle"
+        aria-label={`Use ${next} theme`}
+        onClick={() => setTheme(next)}
+        className={className}
+      >
+        {next === "light" ? <Sun aria-hidden /> : <Moon aria-hidden />}
+      </Button>
+    </Tooltip>
   );
 }

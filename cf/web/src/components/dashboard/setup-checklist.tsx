@@ -12,7 +12,7 @@ export function SetupChecklist({ account }: { account: Resource<Account> }) {
   const budget = useResource<Budget>("/api/account/budget");
   const orders = useResource<OrdersResponse>("/api/orders");
   const positions = useResource<PositionsResponse>("/api/positions");
-  if ([keys, budget, orders, account].some((item) => item.loading)) return null;
+  if ([keys, budget, orders, positions, account].some((item) => item.loading)) return null;
   // Without these two the checklist would be guessing.
   if (keys.error || budget.error) return null;
 
@@ -29,6 +29,8 @@ export function SetupChecklist({ account }: { account: Resource<Account> }) {
   const started =
     (orders.data?.orders.length ?? 0) > 0 || (positions.data?.positions.length ?? 0) > 0;
   if (connected && confirmed && started) return null;
+  // A failed read does not mean that nothing was ever traded.
+  if (connected && confirmed && (orders.error || positions.error)) return null;
 
   const steps = [
     {

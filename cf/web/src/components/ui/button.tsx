@@ -11,7 +11,7 @@ export const buttonVariants = cva(
     "text-body font-semibold whitespace-nowrap select-none",
     "transition-[background-color,border-color,color,scale] duration-140 ease-out active:scale-[0.98] motion-reduce:active:scale-100",
     "disabled:border-divider disabled:bg-subtle disabled:text-muted-foreground disabled:active:scale-100",
-    "aria-disabled:border-divider aria-disabled:bg-subtle aria-disabled:text-muted-foreground",
+    "aria-disabled:cursor-not-allowed aria-disabled:border-divider aria-disabled:bg-subtle aria-disabled:text-muted-foreground aria-disabled:active:scale-100",
     "[&_svg]:size-5 [&_svg]:shrink-0 [&_svg]:stroke-[1.75] lg:[&_svg]:size-[18px]",
   ],
   {
@@ -37,7 +37,10 @@ export const buttonVariants = cva(
 export type ButtonProps = ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
-    /** Shows a spinner and blocks presses while a request is in flight. */
+    /**
+     * Shows a spinner and blocks presses while a request is in flight. The button is not
+     * `disabled`, because that would drop keyboard focus.
+     */
     pending?: boolean;
   };
 
@@ -47,14 +50,14 @@ export function Button({
   size,
   asChild = false,
   pending = false,
-  disabled,
+  onClick,
   children,
   ...props
 }: ButtonProps) {
   const classes = cn(buttonVariants({ variant, size }), className);
   if (asChild) {
     return (
-      <Slot.Root className={classes} {...props}>
+      <Slot.Root className={classes} onClick={onClick} {...props}>
         {children}
       </Slot.Root>
     );
@@ -63,8 +66,10 @@ export function Button({
     <button
       type="button"
       className={classes}
-      disabled={disabled || pending}
+      aria-disabled={pending || undefined}
       aria-busy={pending || undefined}
+      // Blocking the default also stops Enter in a field from submitting the form again.
+      onClick={(event) => (pending ? event.preventDefault() : onClick?.(event))}
       {...props}
     >
       {pending && <LoaderCircle aria-hidden className="spin animate-spin" />}

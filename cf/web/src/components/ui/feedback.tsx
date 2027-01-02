@@ -10,7 +10,7 @@ import Link from "next/link";
 import type { ComponentProps, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { errorMessages } from "@/lib/api";
-import { explain } from "@/lib/labels";
+import { explain, type Explained } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 type AlertTone = "info" | "success" | "warning" | "danger";
@@ -81,6 +81,7 @@ export function FailureAlert({
   retryLabel = "Retry",
   retrying,
   hideFix = false,
+  otherwiseFix = null,
   children,
   ...props
 }: Omit<ComponentProps<typeof Alert>, "title" | "action"> & {
@@ -92,17 +93,19 @@ export function FailureAlert({
   retryLabel?: string;
   retrying?: boolean;
   hideFix?: boolean;
+  /** Offered when the server's reasons do not point to a place. */
+  otherwiseFix?: Explained["fix"];
 }) {
-  const { reasons: lines, fix } = explain(reasons ?? errorMessages(error));
-  const showFix = fix && !hideFix;
+  const { reasons: lines, fix: known } = explain(reasons ?? errorMessages(error));
+  const fix = hideFix ? null : (known ?? otherwiseFix);
   return (
     <Alert
       tone={tone}
       title={title}
       action={
-        showFix || retry ? (
+        fix || retry ? (
           <>
-            {showFix && (
+            {fix && (
               <Button asChild variant="outline">
                 <Link href={fix.href}>{fix.label}</Link>
               </Button>

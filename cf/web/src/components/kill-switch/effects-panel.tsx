@@ -40,7 +40,7 @@ export function EffectsPanel({
         )}
         <Effect icon={Hourglass} title="Approved orders are not sent">
           {stopped
-            ? "One you already approved can still be sent if you resume before it expires."
+            ? "One you already approved can still be sent if trading resumes before it expires."
             : "Orders to review stay in Approvals until they expire."}
         </Effect>
         <Effect icon={Briefcase} title="Positions stay open">

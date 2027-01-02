@@ -59,20 +59,20 @@ function StockItem({ row, now, close }: { row: WheelRow; now: number; close: Clo
   );
 }
 
-/** Two lines on phones. From 768px the same four pieces sit on one aligned line. */
+/** Two lines, until there is room for the same four pieces on one aligned line. */
 function LegItem({ leg, now }: { leg: Leg; now: number }) {
   return (
-    <li className="md:grid md:grid-cols-[13rem_1fr_auto_5rem] md:items-baseline md:gap-x-3">
-      <div className="flex justify-between gap-4 md:contents">
+    <li className="xl:grid xl:grid-cols-[13rem_1fr_auto_5rem] xl:items-baseline xl:gap-x-3">
+      <div className="flex justify-between gap-4 xl:contents">
         <p className="num text-body font-medium">
           {leg.contract
             ? `${contractName(leg)} · ${formatExpiry(leg.contract.expiry, new Date(now))}`
             : legQuantity(leg)}
         </p>
-        <p className="num text-right text-body font-medium md:order-3">{money(leg.avgEntryPrice)}</p>
+        <p className="num text-right text-body font-medium xl:order-3">{money(leg.avgEntryPrice)}</p>
       </div>
-      <div className="mt-0.5 flex items-center justify-between gap-3 text-secondary text-muted-foreground md:contents">
-        <p className="num flex flex-wrap items-center gap-x-1 md:order-1">
+      <div className="mt-0.5 flex items-center justify-between gap-3 text-secondary text-muted-foreground xl:contents">
+        <p className="num flex flex-wrap items-center gap-x-1 xl:order-1">
           {leg.contract && (
             <>
               <span>{legQuantity(leg)} ·</span>
@@ -80,7 +80,7 @@ function LegItem({ leg, now }: { leg: Leg; now: number }) {
             </>
           )}
         </p>
-        <p className="text-right md:order-2">{averageLabel(leg)}</p>
+        <p className="text-right xl:order-2">{averageLabel(leg)}</p>
       </div>
     </li>
   );

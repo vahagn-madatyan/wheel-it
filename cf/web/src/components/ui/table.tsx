@@ -46,7 +46,7 @@ export function Th({
           type="button"
           onClick={onSort}
           className={cn(
-            "inline-flex min-h-11 min-w-11 items-center gap-1 rounded-control transition-colors duration-140 hover:text-foreground",
+            "-mx-1.5 inline-flex min-h-11 min-w-11 items-center gap-1 rounded-control px-1.5 transition-colors duration-140 hover:text-foreground focus-visible:-outline-offset-2",
             align === "right" && "justify-end",
             sorted && "text-foreground",
           )}

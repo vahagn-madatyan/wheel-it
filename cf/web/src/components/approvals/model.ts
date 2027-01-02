@@ -1,5 +1,6 @@
 /** Where each approval stands, worked out from the approval, its ledger order and the clock. */
 import { errorMessages } from "@/lib/api";
+import { statusInfo } from "@/lib/labels";
 import { underlyingOf } from "@/lib/occ";
 import { CONTRACT_SIZE } from "@/lib/payoff";
 import type { Approval, Order, Position } from "@/lib/types";
@@ -22,6 +23,8 @@ export type Fate =
   | "lapsed"
   | "sending"
   | "sent"
+  /** It reached the ledger, then was canceled, rejected or expired there. */
+  | "ended"
   | "rejected"
   | "unknown";
 
@@ -58,7 +61,9 @@ function fateOf(
   if (approval.status === "expired" || approval.status === "rejected") return approval.status;
   if (approval.status !== "approved" || !order) return "unknown";
   if (order.status === "approved") return over ? "lapsed" : "unsent";
-  return order.status === "submitting" ? "sending" : "sent";
+  if (order.status === "submitting") return "sending";
+  const { group } = statusInfo(order.status);
+  return group === "working" || group === "filled" ? "sent" : "ended";
 }
 
 /** Soonest expiry first. Unreadable times go last. */

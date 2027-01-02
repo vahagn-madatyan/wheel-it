@@ -325,7 +325,10 @@ export const fail = (status: number, error: string, reasons?: string[]): Failure
 const isFailure = (value: unknown): value is Failure =>
   typeof value === "object" && value !== null && "status" in value && "body" in value;
 
-/** A response body, a `fail(...)`, `"hang"` to keep a panel loading, or a function of the request. */
+/**
+ * A response body, a `fail(...)`, `"hang"` to keep a panel loading, `"cut off"` for a success whose
+ * body ends halfway, or a function of the request.
+ */
 export type Mock = unknown | ((route: Route) => unknown);
 
 const DEFAULTS: Record<string, Mock> = {
@@ -372,6 +375,10 @@ export async function mockApi(page: Page, overrides: Record<string, Mock> = {}):
     const mock = mocks[key];
     const value = typeof mock === "function" ? await mock(route) : mock;
     if (value === "hang") return;
+    if (value === "cut off") {
+      await route.fulfill({ status: 200, contentType: "application/json", body: '{"approvals":[{' });
+      return;
+    }
     if (value === undefined) {
       await route.fulfill({ status: 500, json: { error: `no fixture for ${key}` } });
     } else if (isFailure(value)) {

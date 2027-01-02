@@ -3,7 +3,7 @@
 import { ChevronRight, Link2, Moon, Sun } from "lucide-react";
 import Link from "next/link";
 import { useId, type ReactNode } from "react";
-import { LocalUserSelect, useAccountName } from "@/components/shell/account";
+import { AccountName, LocalUserSelect, useAccountName } from "@/components/shell/account";
 import { ACTIVITY, SYSTEM, type NavItem } from "@/components/shell/nav";
 import { Segmented } from "@/components/ui/segmented";
 import { Sheet, SheetContent } from "@/components/ui/sheet";
@@ -44,7 +44,7 @@ export function MoreSheet({
                   href={href}
                   aria-current={pathname === href ? "page" : undefined}
                   onClick={() => onOpenChange(false)}
-                  className={`${row} rounded-control font-medium aria-[current=page]:text-primary`}
+                  className={`${row} -mx-2 rounded-control px-2 font-medium focus-visible:-outline-offset-2 aria-[current=page]:text-primary`}
                 >
                   <Icon aria-hidden className="size-5 stroke-[1.75] text-muted-foreground" />
                   <span className="flex-1">{label}</span>
@@ -72,7 +72,9 @@ export function MoreSheet({
             </SettingRow>
           ) : (
             <SettingRow label="Account">
-              <span className="truncate text-muted-foreground">{name}</span>
+              <span className="block text-right text-muted-foreground [overflow-wrap:anywhere]">
+                <AccountName name={name} />
+              </span>
             </SettingRow>
           )}
         </div>

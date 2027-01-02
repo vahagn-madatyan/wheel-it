@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert, Loading, Skeleton } from "@/components/ui/feedback";
 import { Field, Input } from "@/components/ui/field";
 import { confirmBudget } from "@/lib/actions";
-import { errorMessages } from "@/lib/api";
+import { errorMessages, isUnclear } from "@/lib/api";
 import { money } from "@/lib/format";
 import { useResource } from "@/lib/resource";
 import type { Budget } from "@/lib/types";
@@ -67,8 +67,13 @@ export function BudgetSection() {
           }}
           onFailed={(error) =>
             setNotice({
-              tone: "danger",
-              title: "The budget could not be saved",
+              ...(isUnclear(error)
+                ? {
+                    tone: "warning",
+                    title: "No clear answer from the server",
+                    text: "The budget may have been saved. Check the amount above.",
+                  }
+                : { tone: "danger", title: "The budget could not be saved" }),
               reasons: errorMessages(error),
             })
           }
@@ -102,12 +107,15 @@ function BudgetForm({
   onFailed: (error: unknown) => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
+  const confirm = useRef<HTMLButtonElement>(null);
   /** What the user typed. Null until then, so a later response can never replace their text. */
   const [draft, setDraft] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
   const shown = active ?? suggested;
   const text = draft ?? (shown === undefined ? "" : budgetText(shown));
+  const typed = parseBudget(text);
+  const isActive = active !== null && "value" in typed && typed.value === active;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -132,7 +140,7 @@ function BudgetForm({
 
   let hint: string;
   if (active !== null) {
-    hint = draft === null ? "This is your active budget." : `Not saved yet. ${money(active)} is still active.`;
+    hint = isActive ? "This is your active budget." : `Not saved yet. ${money(active)} is still active.`;
   } else if (draft === null && suggested !== undefined) {
     hint = `${money(suggested)} is only a suggestion. Nothing is active until you press Confirm budget.`;
   } else {
@@ -159,6 +167,12 @@ function BudgetForm({
               className="num pl-7"
               value={text}
               readOnly={pending}
+              onKeyDown={(event) => {
+                // Enter must not confirm an amount nobody typed. It moves to the button instead.
+                if (event.key !== "Enter" || active !== null || draft !== null) return;
+                event.preventDefault();
+                confirm.current?.focus();
+              }}
               onChange={(event) => {
                 setDraft(event.target.value);
                 setInvalid(null);
@@ -169,9 +183,10 @@ function BudgetForm({
         )}
       </Field>
       <Button
+        ref={confirm}
         type="submit"
         data-testid="budget-confirm"
-        variant={active !== null && draft === null ? "outline" : "primary"}
+        variant={isActive ? "outline" : "primary"}
         pending={pending}
         className="mt-4 w-full sm:w-auto"
       >

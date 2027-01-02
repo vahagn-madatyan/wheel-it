@@ -4,7 +4,7 @@ import { isExpired } from "@/components/positions/legs";
 import { Button } from "@/components/ui/button";
 import { Alert, FailureAlert } from "@/components/ui/feedback";
 import { propose } from "@/lib/actions";
-import { ApiError } from "@/lib/api";
+import { isUnclear } from "@/lib/api";
 import { clock, money } from "@/lib/format";
 import { statusInfo } from "@/lib/labels";
 import { optionLabel, underlyingOf } from "@/lib/occ";
@@ -89,7 +89,9 @@ export function CloseAction({ row, close }: { row: WheelRow; close: CloseOrders 
     return (
       <div>
         <Button asChild variant="outline" className="w-full">
-          <Link href="/approvals">Review close order</Link>
+          <Link href="/approvals" aria-label={`Review close order for ${row.underlying}`}>
+            Review close order
+          </Link>
         </Button>
         <p className="num mt-1 text-center text-caption text-muted-foreground">
           To approve · {clock(Date.parse(order.waiting.expires_at) - close.now)} left
@@ -164,8 +166,7 @@ function CloseResult({
   outcome: Exclude<Outcome, { kind: "sending" }>;
 }) {
   if (outcome.kind === "failed") {
-    const refused = outcome.error instanceof ApiError && outcome.error.status < 500;
-    return refused ? (
+    return !isUnclear(outcome.error) ? (
       <FailureAlert title="Close order refused" error={outcome.error} />
     ) : (
       <FailureAlert title="Could not confirm the close order" error={outcome.error}>

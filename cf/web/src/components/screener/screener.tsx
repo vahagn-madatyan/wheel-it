@@ -122,7 +122,7 @@ function Columns({
   found: string;
   children: ReactNode;
 }) {
-  const stopped = useTradingState().state === "stopped";
+  const stopped = useTradingState().lastKnownStopped;
   const results = useRef<HTMLDivElement>(null);
   const ran = useRef(false);
   useEffect(() => {
