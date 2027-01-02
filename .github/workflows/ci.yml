@@ -2,31 +2,218 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "CODEOWNERS"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  cloudflare:
-    name: lint, typecheck, unit tests, build
+  detect:
+    name: detect affected packages
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      python: ${{ steps.filter.outputs.python }}
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+      apps_api: ${{ steps.filter.outputs.apps_api }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - name: Detect changed packages
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only "${BASE_SHA}...HEAD" > /tmp/changed.txt
+          echo "Changed files:"
+          cat /tmp/changed.txt
+          python3 .github/scripts/detect_packages.py /tmp/changed.txt
+
+  lint-typecheck:
+    name: lint, typecheck
+    if: github.event_name == 'pull_request'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: No Cloudflare lint needed
+        if: needs.detect.outputs.api != 'true' && needs.detect.outputs.web != 'true'
+        run: echo "No Cloudflare package lint or typecheck paths changed."
+
+      - name: Enable pnpm
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
+
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
         with:
           node-version: "24"
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Install Cloudflare dependencies
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm install --frozen-lockfile
+
+      - name: API lint
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api lint
+
+      - name: API typecheck
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api typecheck
+
+      - name: Web lint
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web lint
+
+      - name: Web typecheck
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web typecheck
+
+  package-tests:
+    name: affected package tests
+    if: github.event_name == 'pull_request'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: No Cloudflare tests needed
+        if: needs.detect.outputs.api != 'true' && needs.detect.outputs.web != 'true'
+        run: echo "No Cloudflare package test paths changed."
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        if: needs.detect.outputs.python == 'true'
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
+
+      - name: Cache uv
+        if: needs.detect.outputs.python == 'true'
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock', 'pyproject.toml') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install Python test deps
+        if: needs.detect.outputs.python == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest
+
+      - name: Python strategy tests
+        if: needs.detect.outputs.python == 'true'
+        run: python -m pytest tests/ -q
+
       - name: Enable pnpm
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
         run: corepack enable && corepack prepare pnpm@10.33.4 --activate
-      - name: Preflight
-        run: make preflight
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Install Cloudflare dependencies
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm install --frozen-lockfile
+
+      - name: API package tests
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api test
+
+      - name: Web package tests
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web test
+
+  apps-api-tests:
+    name: apps api tests
+    if: github.event_name == 'pull_request' && needs.detect.outputs.apps_api == 'true'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: wheel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d wheel"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/wheel
+      PYTHONPATH: .
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            uv.lock
+            apps/api/requirements.txt
+
+      - name: Cache uv
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ hashFiles('uv.lock', 'apps/api/requirements.txt') }}
+          restore-keys: |
+            uv-${{ runner.os }}-
+
+      - name: Install API test deps
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e . pytest pytest-asyncio
+          python -m pip install -r apps/api/requirements.txt
+
+      - name: Legacy API tests
+        run: python -m pytest apps/api/tests -q
 
   secret-scan:
     name: secret scanning
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -35,3 +222,33 @@ jobs:
           fetch-depth: 0
       - name: Secret scan
         run: make secret-scan
+
+  full:
+    name: full suite
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('cf/web/package.json', 'cf/pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Preflight
+        run: make preflight
