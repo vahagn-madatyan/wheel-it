@@ -2,31 +2,126 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "CODEOWNERS"
+  schedule:
+    # Full suite once daily. Pushes to main do not run CI.
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
-  cloudflare:
-    name: lint, typecheck, unit tests, build
+  detect:
+    name: detect affected packages
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      api: ${{ steps.filter.outputs.api }}
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - name: Detect changed packages
+        id: filter
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          git diff --name-only "${BASE_SHA}...HEAD" > /tmp/changed.txt
+          echo "Changed files:"
+          cat /tmp/changed.txt
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          files = [line.strip() for line in Path("/tmp/changed.txt").read_text().splitlines() if line.strip()]
+          api = web = all_pkgs = False
+          shared = {
+              "Makefile",
+              ".github/workflows/ci.yml",
+              "cf/package.json",
+              "cf/pnpm-lock.yaml",
+              "cf/pnpm-workspace.yaml",
+          }
+          docs_names = {"CODEOWNERS", ".github/CODEOWNERS"}
+
+          for path in files:
+              if path in shared or path.startswith(".github/workflows/"):
+                  all_pkgs = True
+              elif path.startswith("cf/api/"):
+                  api = True
+              elif path.startswith(("cf/web/", "cf/scripts/")):
+                  web = True
+              elif path.startswith("cf/"):
+                  all_pkgs = True
+              elif path.endswith(".md") or path.startswith("docs/") or path in docs_names:
+                  continue
+
+          if all_pkgs:
+              api = web = True
+
+          out = Path(os.environ["GITHUB_OUTPUT"])
+          with out.open("a", encoding="utf-8") as fh:
+              fh.write(f"api={'true' if api else 'false'}\n")
+              fh.write(f"web={'true' if web else 'false'}\n")
+          print(f"api={api} web={web}")
+          PY
+
+  package-tests:
+    name: affected package tests
+    if: github.event_name == 'pull_request'
+    needs: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: No package tests needed
+        if: needs.detect.outputs.api != 'true' && needs.detect.outputs.web != 'true'
+        run: echo "No Cloudflare package test paths changed."
+
+      - name: Enable pnpm
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
+
       - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
         with:
           node-version: "24"
-      - name: Enable pnpm
-        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
-      - name: Preflight
-        run: make preflight
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Install Cloudflare dependencies
+        if: needs.detect.outputs.api == 'true' || needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm install --frozen-lockfile
+
+      - name: API package tests
+        if: needs.detect.outputs.api == 'true'
+        run: cd cf && pnpm --filter @wheel-it/api test
+
+      - name: Web package tests
+        if: needs.detect.outputs.web == 'true'
+        run: cd cf && pnpm --filter @wheel-it/web test
 
   secret-scan:
     name: secret scanning
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -35,3 +130,33 @@ jobs:
           fetch-depth: 0
       - name: Secret scan
         run: make secret-scan
+
+  full:
+    name: full suite
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Enable pnpm
+        run: corepack enable && corepack prepare pnpm@10.33.4 --activate
+
+      - uses: actions/setup-node@2028fbc5c25fe9cf00d9f06a71cc4710d4507903 # v6.0.0
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: cf/pnpm-lock.yaml
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@9255dc7a253b0ccc959486e2bca901246202afeb # v5.0.1
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('cf/web/package.json', 'cf/pnpm-lock.yaml') }}
+          restore-keys: |
+            playwright-${{ runner.os }}-
+
+      - name: Preflight
+        run: make preflight
