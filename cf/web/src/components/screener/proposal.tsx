@@ -10,9 +10,10 @@ import { Alert, FailureAlert, ReasonList } from "@/components/ui/feedback";
 import { propose } from "@/lib/actions";
 import { errorMessages, isUnclear } from "@/lib/api";
 import { money, timeOfDay } from "@/lib/format";
+import { useNow } from "@/lib/hooks";
 import { explain, statusInfo } from "@/lib/labels";
 import { useResource } from "@/lib/resource";
-import type { ApprovalsResponse, KillSwitchResponse, ProposalResult } from "@/lib/types";
+import type { Approval, ApprovalsResponse, KillSwitchResponse, ProposalResult } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 type Outcome =
@@ -106,9 +107,16 @@ export function ProposeButton({
 
 /**
  * While trading is stopped the button stays usable, because the server is what refuses. While the
- * status is unknown the button is off, and this says why.
+ * status is unknown the button is off, and this always says why.
  */
-export function StoppedNote({ className }: { className?: string }) {
+export function StoppedNote({
+  answered = false,
+  className,
+}: {
+  /** The server's answer to a proposal is shown here, so the warning is no longer needed. */
+  answered?: boolean;
+  className?: string;
+}) {
   const { state } = useTradingState();
   const status = useResource<KillSwitchResponse>("/api/kill-switch");
   if (state === "unknown") {
@@ -126,7 +134,7 @@ export function StoppedNote({ className }: { className?: string }) {
       </div>
     );
   }
-  if (state !== "stopped") return null;
+  if (state !== "stopped" || answered) return null;
   return (
     <p className={cn("flex gap-2 text-secondary text-pretty", className)}>
       <OctagonPause aria-hidden className="mt-px size-4 shrink-0 stroke-2 text-loss" />
@@ -158,6 +166,8 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
     // The pressed button was disabled while sending, which drops keyboard focus.
     if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
   }, []);
+  const approval = useQueuedApproval(outcome);
+  const now = useNow(1000);
   const shared = { ref, tabIndex: -1, className: cn("outline-none", className) };
   const approvalsLink = (
     <Button asChild variant="outline">
@@ -165,6 +175,34 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
     </Button>
   );
   if (outcome.kind === "queued") {
+    const decided = approval?.status === "approved" || approval?.status === "rejected";
+    if (decided) {
+      return (
+        <Alert
+          {...shared}
+          tone="info"
+          data-testid="proposal-result"
+          title="You already decided this proposal"
+          action={
+            <Button asChild variant="outline">
+              <Link href="/ledger">View ledger</Link>
+            </Button>
+          }
+        />
+      );
+    }
+    if (approval && (approval.status !== "pending" || Date.parse(approval.expires_at) <= now)) {
+      return (
+        <Alert
+          {...shared}
+          tone="info"
+          data-testid="proposal-result"
+          title="This proposal expired"
+        >
+          Nothing was sent. You can propose it again.
+        </Alert>
+      );
+    }
     return (
       <Alert
         {...shared}
@@ -173,7 +211,7 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
         title="Proposal ready for approval"
         action={approvalsLink}
       >
-        <QueuedDetail result={outcome.result} />
+        <QueuedDetail result={outcome.result} approval={approval} />
       </Alert>
     );
   }
@@ -203,12 +241,22 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
   );
 }
 
-/** Names the contract the server picked as soon as the approvals list has it. */
-function QueuedDetail({ result }: { result: ProposalResult }) {
+/** The approval a proposal created, as soon as the approvals list has it. */
+function useQueuedApproval(outcome: Outcome): Approval | undefined {
   const approvals = useResource<ApprovalsResponse>("/api/approvals");
-  const approval = approvals.error
-    ? undefined
-    : approvals.data?.approvals.find((row) => row.approval_id === result.approval_id);
+  if (outcome.kind !== "queued" || approvals.error) return undefined;
+  const id = outcome.result.approval_id;
+  return approvals.data?.approvals.find((row) => row.approval_id === id);
+}
+
+/** Names the contract the server picked, when it is known. */
+function QueuedDetail({
+  result,
+  approval,
+}: {
+  result: ProposalResult;
+  approval: Approval | undefined;
+}) {
   return (
     <p className="num">
       {approval?.symbol ? (

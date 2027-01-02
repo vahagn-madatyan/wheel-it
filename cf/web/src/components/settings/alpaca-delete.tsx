@@ -4,14 +4,18 @@ import { Button } from "@/components/ui/button";
 import { FailureAlert } from "@/components/ui/feedback";
 import { ConfirmDialog } from "@/components/ui/sheet";
 import { deleteKeys, refreshAfterKeyChange } from "@/lib/actions";
+import { isUnclear } from "@/lib/api";
 
 /** The server deletes everything saved for Alpaca at once. `what` names it. */
 export function DeleteAlpacaKeys({
   what,
   onDeleted,
+  onUnclear,
 }: {
   what: string;
   onDeleted: () => void;
+  /** The keys may be gone, but the answer was lost. */
+  onUnclear: (error: unknown) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState(false);
@@ -23,14 +27,20 @@ export function DeleteAlpacaKeys({
     try {
       await deleteKeys("alpaca");
     } catch (failure) {
+      if (isUnclear(failure)) return finish(() => onUnclear(failure));
       setError(failure);
       setPending(false);
       return;
     }
+    await finish(onDeleted);
+  }
+
+  /** Reading the keys again can remove this section, so the page reports the result. */
+  async function finish(report: () => void) {
     await refreshAfterKeyChange();
     setPending(false);
     setOpen(false);
-    onDeleted();
+    report();
   }
 
   return (

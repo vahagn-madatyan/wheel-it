@@ -129,7 +129,7 @@ function ResultRow({ row, proposal }: { row: StockRow; proposal: ProposalState }
               <div className="text-body font-semibold">{row.symbol}</div>
               <div
                 title={row.name}
-                className="max-w-34 truncate text-secondary text-muted-foreground min-[1560px]:max-w-48"
+                className="max-w-27 truncate text-secondary text-muted-foreground min-[1560px]:max-w-48"
               >
                 {row.name}
               </div>
@@ -167,7 +167,13 @@ function ResultRow({ row, proposal }: { row: StockRow; proposal: ProposalState }
         <Td className={cell}>
           <div className="flex justify-end gap-2">
             <ChainSheet row={row} label="Chain" />
-            <ProposeButton symbol={row.symbol} choice="put" proposal={proposal} />
+            {/* A fixed width, so the row does not move while the label says Proposing. */}
+            <ProposeButton
+              symbol={row.symbol}
+              choice="put"
+              proposal={proposal}
+              className="w-29 px-2"
+            />
           </div>
         </Td>
       </tr>

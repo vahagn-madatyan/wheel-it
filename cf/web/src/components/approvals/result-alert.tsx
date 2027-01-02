@@ -48,7 +48,7 @@ const UNKNOWN: Outcome = {
   ledger: true,
 };
 
-/** What is true after a failed request, judged by what the server reports now. */
+/** What is true after an approve request failed, judged by what the server reports now. */
 const APPROVE_FAILED: Record<Fate, Outcome> = {
   waiting: { tone: "danger", title: "Not approved", body: "Nothing was sent." },
   expired: { tone: "danger", title: "Not approved" },
@@ -86,10 +86,14 @@ function outcomeOf(decision: Decision, fate: Fate): Outcome {
   }
   if (decision.action === "reject") return REJECTED;
   const status = decision.state === "done" ? decision.status : "submitting";
-  if (status === "submitting") return UNCONFIRMED;
   const { label, group } = statusInfo(status);
-  if (group === "working" || group === "filled") return SENT;
-  return { tone: "warning", title: label, body: "Check the ledger for this order.", ledger: true };
+  const active = group === "working" || group === "filled";
+  if (status !== "submitting" && !active) {
+    return { tone: "warning", title: label, body: "Check the ledger for this order.", ledger: true };
+  }
+  // The ledger is re-read while this is open, so it can know more than the first answer did.
+  if (fate === "sent" || fate === "ended") return APPROVE_FAILED[fate];
+  return active ? SENT : UNCONFIRMED;
 }
 
 const seen = new WeakSet<Decision>();
@@ -112,9 +116,10 @@ export function ResultAlert({
 }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (seen.has(decision)) return;
+    // A copy inside an order that is not open has no box, and must not use up the one focus.
+    if (seen.has(decision) || !ref.current?.offsetParent) return;
     seen.add(decision);
-    ref.current?.focus();
+    ref.current.focus();
   }, [decision]);
   if (decision.state === "submitting") return null;
 

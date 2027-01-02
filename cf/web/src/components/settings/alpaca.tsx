@@ -119,6 +119,14 @@ export function AlpacaSection() {
             <DeleteAlpacaKeys
               what={what}
               onDeleted={() => show("top", { tone: "success", title: `Deleted your ${what}` })}
+              onUnclear={(error) =>
+                show("top", {
+                  tone: "warning",
+                  title: "No clear answer from the server",
+                  reasons: errorMessages(error),
+                  text: `Your ${what} may already be deleted. Check what is saved below.`,
+                })
+              }
             />
           )}
         </>

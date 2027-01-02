@@ -24,8 +24,15 @@ export function TickerMonogram({ ticker, className }: { ticker: string; classNam
 
 /** Readable contract name, such as “MSFT $380 Put · Jul 17”. */
 export function OptionLabel({ symbol, className }: { symbol: string | null; className?: string }) {
-  // If it wraps, the dot stays at the end of the first line.
-  return <span className={cn("num", className)}>{optionLabel(symbol).replace(" · ", "\u00a0· ")}</span>;
+  // If it wraps, the dot ends the first line and the date stays whole.
+  const [contract, ...expiry] = optionLabel(symbol).split(" · ");
+  const date = expiry.join(" · ").replaceAll(" ", "\u00a0");
+  return (
+    <span className={cn("num", className)}>
+      {contract}
+      {date && `\u00a0· ${date}`}
+    </span>
+  );
 }
 
 /** A raw identifier with a copy button. For details only, never for headings. */

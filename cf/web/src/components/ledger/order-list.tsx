@@ -218,7 +218,7 @@ function OrderTable({ orders, zone, onSelect }: RowsProps) {
                 type="button"
                 id={rowButtonId(order)}
                 aria-haspopup="dialog"
-                className="-mx-2 flex min-h-11 items-center gap-3 rounded-control px-2 text-left whitespace-nowrap"
+                className="-mx-2 flex min-h-11 items-center gap-3 rounded-control px-2 text-left"
               >
                 <TickerMonogram ticker={underlyingOf(order.symbol)} />
                 <span>

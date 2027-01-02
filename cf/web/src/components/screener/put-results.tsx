@@ -33,7 +33,7 @@ import type { StockRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 /** Beside the 320px panel, the table only fits from here. Narrower screens get cards. */
-const TABLE_WIDTH = "(min-width: 1420px)";
+const TABLE_WIDTH = "(min-width: 1440px)";
 
 export function matches(count: number): string {
   return plural(count, "stock matches", "stocks match");
@@ -104,7 +104,7 @@ export function PutResults({
 
 const SORT_OPTIONS: Array<{ value: SortKey; label: string }> = [
   { value: "wheelScore", label: "Score" },
-  { value: "premiumYield", label: "Estimated premium" },
+  { value: "premiumYield", label: "Est. premium" },
   { value: "liquidityScore", label: "Liquidity" },
   { value: "stabilityScore", label: "Stability" },
   { value: "fundamentalsScore", label: "Fundamentals" },
@@ -126,7 +126,7 @@ function ResultsHeader({
 }) {
   const id = useId();
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="min-w-0">
         <h2 className="text-section">{matches(count)}</h2>
         <p className="num mt-1 text-secondary text-muted-foreground">{detail}</p>
@@ -192,7 +192,7 @@ function ResultCard({ row, proposal }: { row: StockRow; proposal: ProposalState 
           <ChainSheet row={row} />
           <ProposeButton symbol={row.symbol} choice="put" proposal={proposal} />
         </div>
-        {proposal.outcome?.symbol !== row.symbol && <StoppedNote className="mt-3" />}
+        <StoppedNote answered={proposal.outcome?.symbol === row.symbol} className="mt-3" />
         <ProposalOutcome symbol={row.symbol} proposal={proposal} className="mt-4" />
       </div>
     </li>

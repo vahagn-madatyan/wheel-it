@@ -64,7 +64,7 @@ function Calls({ results, proposal }: { results: CallScreenResults; proposal: Pr
           </div>
           <ProposeButton symbol={symbol} choice="call" proposal={proposal} />
         </div>
-        {proposal.outcome?.symbol !== symbol && <StoppedNote className="mt-3" />}
+        <StoppedNote answered={proposal.outcome?.symbol === symbol} className="mt-3" />
         <Uncovered symbol={symbol} />
         <ProposalOutcome symbol={symbol} proposal={proposal} className="mt-4" />
         <dl className="mt-5 grid grid-cols-2 gap-4">

@@ -26,7 +26,8 @@ export default function PremiumPlot({
           axisLine={{ stroke: "var(--input)" }}
           tickMargin={8}
           minTickGap={24}
-          interval="equidistantPreserveEnd"
+          // Not PreserveEnd: rounding can make it drop every date but one on narrow screens.
+          interval="equidistantPreserveStart"
         />
         <YAxis
           tick={AXIS}

@@ -12,6 +12,7 @@ import {
   OVER_BUDGET,
   POSITIONS,
   prepare,
+  PUT_RESULTS,
   STOPPED,
   type Mock,
   type Theme,
@@ -436,6 +437,159 @@ test.describe("behavior", () => {
     await expect(page.getByTestId("approval-error")).toContainText("too old");
   });
 
+  test("on a wide screen, an answer shows even when its order is not the open one", async ({ page }) => {
+    const [first, second, third] = APPROVALS.map((row) => row.approval_id);
+    let answer = () => {};
+    await page.setViewportSize(DESKTOP);
+    await prepare(page, "dark");
+    await mockApi(page, {
+      [`POST /api/approvals/${second}/approve`]: async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return fail(409, "submit refused", ["quote is stale; fail closed"]);
+      },
+    });
+    const queue = page.getByRole("region", { name: "orders to review" });
+    const shown = page.getByTestId("approval-error").filter({ visible: true });
+    await page.goto("/approvals");
+    await queue.getByRole("button", { name: /INTC/ }).click();
+    await page.getByTestId(`approve-${second}`).click();
+
+    // Looking at another order says why it cannot be decided yet, then shows the answer by name.
+    await queue.getByRole("button", { name: /KO/ }).click();
+    await expect(page.getByTestId(`approve-${third}`)).toBeDisabled();
+    await expect(
+      page.getByText("Waiting for the answer about another order.").filter({ visible: true }),
+    ).toHaveCount(1);
+    answer();
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toContainText("Not approved: INTC $29 Put");
+    await expect(shown).toBeFocused();
+
+    // Leaving while the server works and coming back opens the order that was decided.
+    await queue.getByRole("button", { name: /INTC/ }).click();
+    await page.getByTestId(`approve-${second}`).click();
+    await page.getByRole("link", { name: "Positions" }).filter({ visible: true }).click();
+    await expect(page.getByTestId("positions")).toBeVisible();
+    await page.getByRole("link", { name: /Approvals/ }).filter({ visible: true }).click();
+    await expect(page.getByTestId(`approve-${second}`)).toBeVisible();
+    await expect(page.getByTestId(`approve-${first}`)).toBeHidden();
+    answer();
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toContainText("too old");
+  });
+
+  test("a sent order that Alpaca later rejects stops reading as sent", async ({ page }) => {
+    const first = APPROVALS[0]!.approval_id;
+    let status = "pending_approval";
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/approvals": () => ({
+        approvals: APPROVALS.map((row) =>
+          row.approval_id === first && status !== "pending_approval" ? { ...row, status: "approved" } : row,
+        ),
+      }),
+      "GET /api/orders": () => ({
+        orders: ORDERS.map((row) => (row.approvalId === first ? { ...row, status } : row)),
+      }),
+      [`POST /api/approvals/${first}/approve`]: () => {
+        status = "submitted";
+        return { status };
+      },
+    });
+    await page.goto("/approvals");
+    await page.getByTestId(`approve-${first}`).click();
+    const result = page.getByTestId("approval-result").filter({ visible: true });
+    await expect(result).toContainText("Paper order sent");
+    status = "rejected";
+    await readAgain(page);
+    await expect(result).toContainText("This order is no longer active");
+    await expect(page.getByText("Paper order sent")).toHaveCount(0);
+  });
+
+  test("a confirmed stop or resume holds even if the next read fails", async ({ page }) => {
+    let broken = false;
+    let tripped = false;
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/kill-switch": () =>
+        broken ? fail(502, "fetch failed") : tripped ? STOPPED : { ...STOPPED, tripped, accounts: [] },
+      "POST /api/kill-switch": () => {
+        broken = true;
+        tripped = !tripped;
+        return { tripped, account_id: "paper" };
+      },
+    });
+    const alert = page.getByTestId("trading-stopped");
+    await page.goto("/kill-switch");
+    await openKillDialog(page);
+    await page.getByTestId("kill-reason").fill("Stepping away");
+    await page.getByTestId("kill-confirm").click();
+    await expect(page.getByTestId("kill-dialog")).toHaveCount(0);
+    await expect(alert).toContainText("Trading stopped");
+
+    broken = false;
+    await readAgain(page);
+    await page.getByTestId("kill-clear").click();
+    await page.getByTestId("kill-reason").fill("Back");
+    await page.getByTestId("kill-confirm").click();
+    await expect(page.getByTestId("kill-dialog")).toHaveCount(0);
+    await expect(alert).toHaveCount(0);
+  });
+
+  test("a lost reply to deleting keys never says they are still there", async ({ page }) => {
+    let deleted = false;
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/keys/status": () => ({
+        providers: deleted
+          ? []
+          : ["api_key", "secret_key"].map((key_name) => ({ provider: "alpaca", key_name, masked: "••••" })),
+      }),
+      "DELETE /api/keys/alpaca": () => {
+        deleted = true;
+        return "cut off";
+      },
+    });
+    await page.goto("/settings");
+    await page.getByTestId("alpaca-delete").click();
+    await page.getByTestId("alpaca-delete-confirm").click();
+    const section = page.getByTestId("alpaca-paper-keys");
+    await expect(section).toContainText("may already be deleted");
+    await expect(section).toContainText("Not set");
+    await expect(page.getByText("Could not delete")).toHaveCount(0);
+  });
+
+  test("a proposal says why it is off, and when it has run out", async ({ page }) => {
+    let broken = false;
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/approvals": {
+        approvals: [{ ...APPROVALS[1]!, approval_id: "b001", symbol: "F260717P00012000" }],
+      },
+      "GET /api/kill-switch": () =>
+        broken ? fail(502, "fetch failed") : { ...STOPPED, tripped: false, accounts: [] },
+      "POST /api/proposals": () => (broken ? "cut off" : { status: "pending_approval", approval_id: "b001" }),
+      "GET /api/screen/runs/puts": {
+        status: "completed",
+        results: { results: PUT_RESULTS.results.slice(0, 1) },
+      },
+    });
+    await page.goto("/screener");
+    await screenPuts(page);
+    const card = page.getByTestId("result-F");
+    await page.getByTestId("propose-put-F").click();
+    await expect(card.getByTestId("proposal-result")).toContainText("Proposal ready for approval");
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 3_600_000));
+    await expect(card.getByTestId("proposal-result")).toContainText("This proposal expired");
+
+    broken = true;
+    await page.getByTestId("propose-put-F").click();
+    await expect(card.getByTestId("screen-error")).toContainText("No clear answer from the server");
+    await expect(page.getByTestId("propose-put-F")).toBeDisabled();
+    await expect(card).toContainText("Trading status is unavailable");
+    await expect(card.getByRole("button", { name: "Check again" })).toBeVisible();
+  });
+
   test("Enter does not confirm a budget nobody typed", async ({ page }) => {
     const writes = recordWrites(page);
     await prepare(page, "dark");
@@ -492,6 +646,66 @@ test.describe("behavior", () => {
     }
   });
 
+  test("the Screener table fits while it works, and sorting leaves its heading whole", async ({ page }) => {
+    const wide = { price: 192.5, earningsDate: "2027-01-21", earningsDays: 223 };
+    const rows = PUT_RESULTS.results.map((row) => ({ ...row, ...wide }));
+    await page.setViewportSize(DESKTOP);
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/screen/runs/puts": { status: "completed", results: { results: rows } },
+      "POST /api/proposals": "hang",
+    });
+    await page.goto("/screener");
+    await screenPuts(page);
+    const button = page.getByTestId("propose-put-INTC");
+    const before = await button.boundingBox();
+    await button.click();
+    await expect(button).toHaveText("Proposing");
+    expect(await button.boundingBox()).toEqual(before);
+    const spare = await page.evaluate(() => {
+      const table = document.querySelector("table")!;
+      return table.parentElement!.clientWidth - table.scrollWidth;
+    });
+    expect(spare).toBeGreaterThanOrEqual(0);
+
+    for (const width of [320, 360, 393, 1024]) {
+      await page.setViewportSize({ width, height: 852 });
+      await page.getByLabel("Sort").click();
+      await page.getByRole("option", { name: "Est. premium" }).click();
+      const heading = (await page.getByRole("heading", { name: "3 stocks match" }).boundingBox())!;
+      expect(heading.height, `one line at ${width}px`).toBeLessThan(32);
+    }
+  });
+
+  test("the premium chart keeps its dates on a narrow screen", async ({ page }) => {
+    await prepare(page, "dark");
+    await mockApi(page);
+    await page.goto("/ledger");
+    for (const width of [320, 321, 360, 393]) {
+      await page.setViewportSize({ width, height: 852 });
+      for (const range of ["30D", "All"]) {
+        await page.getByRole("radio", { name: range }).click();
+        const dates = page.locator("svg .recharts-xAxis .recharts-cartesian-axis-tick");
+        await expect.poll(() => dates.count(), { message: `${range} at ${width}px` }).toBeGreaterThan(1);
+      }
+    }
+  });
+
+  test("the Ledger table fits a tablet in January", async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await prepare(page, "dark");
+    await mockApi(page);
+    await page.clock.setFixedTime(new Date("2027-01-02T15:00:00Z"));
+    await page.goto("/ledger");
+    const table = page.getByRole("table").filter({ hasText: "To approve" });
+    await expect(table).toBeVisible();
+    for (const width of [768, 800, 834]) {
+      await page.setViewportSize({ width, height: 1024 });
+      const spare = await table.evaluate((node) => node.parentElement!.clientWidth - node.scrollWidth);
+      expect(spare, `at ${width}px`).toBeGreaterThanOrEqual(0);
+    }
+  });
+
   test("dialogs stay above the on-screen keyboard", async ({ page }) => {
     await prepare(page, "dark");
     await mockApi(page);
@@ -503,6 +717,7 @@ test.describe("behavior", () => {
       await page.setViewportSize({ width, height });
       await page.goto("/kill-switch");
       await openKillDialog(page);
+      await page.getByTestId("kill-reason").focus();
       // iOS shrinks only the visual viewport. Chromium cannot open a real keyboard here.
       await page.evaluate((visible) => {
         Object.defineProperty(window.visualViewport, "height", { value: visible, configurable: true });
@@ -514,6 +729,7 @@ test.describe("behavior", () => {
           return box.y + box.height;
         })
         .toBeLessThanOrEqual(height - keyboard);
+      await expect(page.getByTestId("kill-reason")).toBeInViewport({ ratio: 0.5 });
       const top = (await page.getByTestId("kill-dialog").boundingBox())!.y;
       expect(top, "clears the paper banner").toBeGreaterThanOrEqual(32);
     }

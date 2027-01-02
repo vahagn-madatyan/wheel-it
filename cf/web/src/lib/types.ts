@@ -81,6 +81,7 @@ export interface KillSwitchResponse {
 
 export interface KillSwitchResult {
   tripped: boolean;
+  account_id?: string;
   canceled?: string[];
   cancel_errors?: string[];
 }

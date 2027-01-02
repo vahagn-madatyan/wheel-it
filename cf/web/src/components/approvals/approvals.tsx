@@ -83,7 +83,8 @@ function Board({
   const decisions = useDecisions();
   const [openedAt] = useState(() => Date.now());
   const [dismissed, setDismissed] = useState<string[]>([]);
-  const [selectedId, setSelectedId] = useState<string>();
+  // A decision made just before leaving the page opens again, with its answer.
+  const [selectedId, setSelectedId] = useState(() => decisions.latest?.approval.approval_id);
   const orderArea = useRef<HTMLDivElement>(null);
 
   const ledger = orders.error ? [] : (orders.data?.orders ?? []);
@@ -126,15 +127,23 @@ function Board({
 
   const { latest } = decisions;
   const latestItem = items.find((item) => item.approval.approval_id === latest?.approval.approval_id);
+  // Wide screens show one order at a time, so an answer about another one goes to the top.
+  const behind = latestItem && queue.includes(latestItem) && latestItem !== selected;
   const latestElsewhere =
     latestItem &&
+    !behind &&
     (queue.includes(latestItem) || unsent.includes(latestItem) || dismissed.includes(latestItem.id));
   const split = queue.length > 1;
 
   return (
     <>
       {latest && !latestElsewhere && (
-        <ResultAlert named decision={latest} fate={stale ? "unknown" : (latestItem?.fate ?? "unknown")} />
+        <ResultAlert
+          named
+          decision={latest}
+          fate={stale ? "unknown" : (latestItem?.fate ?? "unknown")}
+          className={cn(behind && "max-lg:hidden")}
+        />
       )}
       {!stale && <MissingData orders={orders} tradingUnknown={trading.state === "unknown"} />}
       <UnsentOrders
@@ -181,6 +190,7 @@ function Board({
                   decision={decisions.byId[item.id]}
                   blocked={whyBlocked(item, {
                     stale,
+                    otherDecision: decisions.submitting && decisions.byId[item.id]?.state !== "submitting",
                     trading: trading.state,
                     quantityLoading,
                     ordersFailed: orders.error != null,
@@ -211,12 +221,14 @@ function whyBlocked(
   item: Item,
   state: {
     stale: boolean;
+    otherDecision: boolean;
     trading: ReturnType<typeof useTradingState>["state"];
     quantityLoading: boolean;
     ordersFailed: boolean;
   },
 ): string | null {
   if (state.stale) return "This may be out of date, so you can't decide yet.";
+  if (state.otherDecision) return "Waiting for the answer about another order.";
   if (state.trading === "stopped") {
     return "Trading is stopped, so you can't approve this. You can still reject it.";
   }

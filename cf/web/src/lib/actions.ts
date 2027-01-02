@@ -4,9 +4,10 @@
  * Nothing here retries.
  */
 import { apiJson } from "@/lib/api";
-import { refresh } from "@/lib/resource";
+import { refresh, remember } from "@/lib/resource";
 import type {
   CallScreenResults,
+  KillSwitchResponse,
   KillSwitchResult,
   ProposalChoice,
   ProposalResult,
@@ -66,7 +67,24 @@ export async function setKillSwitch(tripped: boolean, reason: string): Promise<K
   const text = reason.trim();
   if (!text) throw new Error("A reason is required.");
   try {
-    return await post<KillSwitchResult>("/api/kill-switch", { tripped, reason: text });
+    const result = await post<KillSwitchResult>("/api/kill-switch", { tripped, reason: text });
+    remember<KillSwitchResponse>("/api/kill-switch", (current) => {
+      const global = current?.global ?? { tripped: false, reason: null };
+      const account_id = result.account_id ?? current?.accounts[0]?.account_id ?? "";
+      const others = current?.accounts.filter((row) => row.account_id !== account_id) ?? [];
+      const own = {
+        account_id,
+        kill_switch: result.tripped,
+        reason: result.tripped ? text : null,
+      };
+      const accounts = [own, ...others];
+      return {
+        tripped: global.tripped || accounts.some((row) => row.kill_switch),
+        global,
+        accounts,
+      };
+    });
+    return result;
   } finally {
     await refresh("/api/kill-switch");
     void refresh("/api/approvals");

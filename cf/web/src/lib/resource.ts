@@ -37,6 +37,11 @@ function write(path: string, patch: Partial<Entry>): void {
   listeners.get(path)?.forEach((notify) => notify());
 }
 
+/** Saves what a write's own answer already proved, in case the next read fails. */
+export function remember<T>(path: string, next: (current: T | undefined) => T): void {
+  write(path, { data: next(read(path).data as T | undefined) });
+}
+
 /** Starts a new request. Later calls win, so a slow earlier response cannot overwrite them. */
 export function refresh(path: string): Promise<void> {
   const version = read(path).version + 1;

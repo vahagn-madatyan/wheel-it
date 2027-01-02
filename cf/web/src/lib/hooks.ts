@@ -68,12 +68,18 @@ export function useKeyboardInset() {
       const covered =
         viewport.scale > 1.01 ? 0 : window.innerHeight - viewport.height - viewport.offsetTop;
       element.style.setProperty("--keyboard-inset", `${Math.max(0, Math.round(covered))}px`);
+      return covered > 0;
+    };
+    // On a phone held sideways, little room is left. Keep the field being typed in visible.
+    const resize = () => {
+      const field = document.activeElement;
+      if (update() && element.contains(field)) field?.scrollIntoView({ block: "nearest" });
     };
     update();
-    viewport.addEventListener("resize", update);
+    viewport.addEventListener("resize", resize);
     viewport.addEventListener("scroll", update);
     return () => {
-      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("resize", resize);
       viewport.removeEventListener("scroll", update);
     };
   }, []);
