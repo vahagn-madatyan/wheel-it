@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: pypi-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
