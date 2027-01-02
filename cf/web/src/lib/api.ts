@@ -45,3 +45,13 @@ export async function apiJson<T>(path: string, init: RequestInit = {}): Promise<
   }
   return body;
 }
+
+/** Server messages behind a failure, most specific first. */
+export function errorMessages(error: unknown): string[] {
+  if (error instanceof ApiError) {
+    return error.reasons.length > 0 ? error.reasons : [error.message];
+  }
+  // fetch rejects with a TypeError when the network drops before any response.
+  if (error instanceof TypeError) return ["Could not reach the server. Check your connection."];
+  return [error instanceof Error ? error.message : "Something went wrong."];
+}

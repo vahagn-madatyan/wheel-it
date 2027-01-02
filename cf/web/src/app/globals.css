@@ -3,77 +3,406 @@
 @custom-variant dark (&:is(.dark *));
 
 :root {
-  --radius: 0.5rem;
-  --background: oklch(0.98 0.005 260);
-  --foreground: oklch(0.15 0.02 260);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.15 0.02 260);
-  --primary: oklch(0.55 0.18 163);
-  --primary-foreground: oklch(0.98 0.005 160);
-  --secondary: oklch(0.96 0.005 260);
-  --secondary-foreground: oklch(0.2 0.02 260);
-  --muted: oklch(0.96 0.005 260);
-  --muted-foreground: oklch(0.40 0.02 260);
-  --accent: oklch(0.96 0.005 260);
-  --accent-foreground: oklch(0.2 0.02 260);
-  --destructive: oklch(0.577 0.245 27.325);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(0.92 0.005 260);
-  --input: oklch(0.92 0.005 260);
-  --ring: oklch(0.55 0.18 163);
-  --sidebar: oklch(0.98 0.005 260);
-  --sidebar-foreground: oklch(0.15 0.02 260);
+  color-scheme: light;
+
+  --background: #f6f7f9;
+  --card: #ffffff;
+  --raised: #ffffff;
+  --subtle: #eef0f4;
+  --foreground: #111827;
+  --muted-foreground: #525a6b;
+  --divider: #e5e7eb;
+  --input: #858da0;
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --on-primary: #ffffff;
+  --gain: #087f5b;
+  --loss: #c0262d;
+  --loss-hover: #a31f26;
+  --on-loss: #ffffff;
+  --warning: #92400e;
+  /* Charts and scores. Indigo means "you can press this"; green and red mean money. */
+  --data: #0e7490;
+  --paper-background: #eef2ff;
+  --paper-foreground: #3730a3;
+  --scrim: rgb(17 24 39 / 0.45);
+
+  --hero-size: 40px;
+  --hero-leading: 44px;
+  --title-size: 28px;
+  --title-leading: 34px;
+  --body-size: 16px;
+  --body-leading: 24px;
+  --gutter: 16px;
+  --card-padding: 16px;
+  --section-gap: 24px;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --banner-height: calc(32px + var(--safe-top));
+  --tab-bar-height: calc(56px + var(--safe-bottom));
 }
 
 .dark {
-  --background: oklch(0.14 0.02 260);
-  --foreground: oklch(0.93 0.01 260);
-  --card: oklch(0.19 0.02 260);
-  --card-foreground: oklch(0.93 0.01 260);
-  --primary: oklch(0.76 0.18 163);
-  --primary-foreground: oklch(0.18 0.04 163);
-  --secondary: oklch(0.24 0.02 260);
-  --secondary-foreground: oklch(0.93 0.01 260);
-  --muted: oklch(0.24 0.02 260);
-  --muted-foreground: oklch(0.78 0.015 260);
-  --accent: oklch(0.24 0.02 260);
-  --accent-foreground: oklch(0.93 0.01 260);
-  --destructive: oklch(0.65 0.22 25);
-  --destructive-foreground: oklch(0.98 0 0);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.76 0.18 163);
-  --sidebar: oklch(0.17 0.02 260);
-  --sidebar-foreground: oklch(0.93 0.01 260);
+  color-scheme: dark;
+
+  --background: #0b0d14;
+  --card: #141821;
+  --raised: #1b2130;
+  --subtle: #1f2635;
+  --foreground: #f3f4f6;
+  --muted-foreground: #a1a8b8;
+  --divider: #272d3a;
+  --input: #747e92;
+  --primary: #a5b4fc;
+  --primary-hover: #c7d2fe;
+  --on-primary: #0b0d14;
+  --gain: #34d399;
+  --loss: #fb7185;
+  --loss-hover: #fda4af;
+  --on-loss: #0b0d14;
+  --warning: #fbbf24;
+  --data: #22b8d6;
+  --paper-background: #1e1b4b;
+  --paper-foreground: #c7d2fe;
+  --scrim: rgb(0 0 0 / 0.6);
+}
+
+@media (min-width: 768px) {
+  :root {
+    --gutter: 24px;
+    --card-padding: 24px;
+    --tab-bar-height: 0px;
+  }
+}
+
+@media (min-width: 1024px) {
+  :root {
+    --hero-size: 48px;
+    --hero-leading: 52px;
+    --title-size: 32px;
+    --title-leading: 38px;
+    --body-size: 14px;
+    --body-leading: 20px;
+    --gutter: 32px;
+    --section-gap: 32px;
+  }
 }
 
 @theme inline {
   --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
+  --color-raised: var(--raised);
+  --color-subtle: var(--subtle);
+  --color-foreground: var(--foreground);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-border: var(--border);
+  --color-divider: var(--divider);
   --color-input: var(--input);
-  --color-ring: var(--ring);
-  --color-sidebar: var(--sidebar);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --radius-lg: var(--radius);
-  --font-sans: ui-sans-serif, system-ui, sans-serif;
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-on-primary: var(--on-primary);
+  --color-primary-soft: color-mix(in srgb, var(--primary) 10%, var(--card));
+  --color-gain: var(--gain);
+  --color-gain-soft: color-mix(in srgb, var(--gain) 5%, var(--card));
+  --color-loss: var(--loss);
+  --color-loss-hover: var(--loss-hover);
+  --color-on-loss: var(--on-loss);
+  --color-loss-soft: color-mix(in srgb, var(--loss) 8%, var(--card));
+  --color-warning: var(--warning);
+  --color-warning-soft: color-mix(in srgb, var(--warning) 9%, var(--card));
+  --color-data: var(--data);
+  --color-data-soft: color-mix(in srgb, var(--data) 12%, var(--card));
+  --color-paper: var(--paper-background);
+  --color-paper-foreground: var(--paper-foreground);
+  --color-scrim: var(--scrim);
+
+  --radius-badge: 6px;
+  --radius-control: 10px;
+  --radius-card: 16px;
+  --radius-sheet: 20px;
+
+  --text-hero: var(--hero-size);
+  --text-hero--line-height: var(--hero-leading);
+  --text-hero--letter-spacing: -0.02em;
+  --text-hero--font-weight: 650;
+  --text-title: var(--title-size);
+  --text-title--line-height: var(--title-leading);
+  --text-title--letter-spacing: -0.015em;
+  --text-title--font-weight: 650;
+  --text-stat: 20px;
+  --text-stat--line-height: 28px;
+  --text-stat--letter-spacing: -0.01em;
+  --text-stat--font-weight: 600;
+  --text-section: 18px;
+  --text-section--line-height: 24px;
+  --text-section--letter-spacing: -0.005em;
+  --text-section--font-weight: 600;
+  --text-body: var(--body-size);
+  --text-body--line-height: var(--body-leading);
+  --text-secondary: 13px;
+  --text-secondary--line-height: 18px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 0.16);
+
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
-  * { @apply border-border; }
-  html { scroll-padding-bottom: calc(7rem + env(safe-area-inset-bottom, 0px)); }
-  body { @apply bg-background text-foreground antialiased; }
-  button, a, input, select { min-height: 44px; }
+  * {
+    border-color: var(--divider);
+  }
+
+  html {
+    /* Anchors and focused fields stop below the sticky bars and above the tab bar. */
+    scroll-padding-top: calc(var(--banner-height) + 80px);
+    scroll-padding-bottom: calc(var(--tab-bar-height) + 16px);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: var(--body-size);
+    line-height: var(--body-leading);
+    font-optical-sizing: auto;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button,
+  [role="button"],
+  select {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+}
+
+@layer components {
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* One raised panel. Rows inside are divided, not nested in more cards. */
+  .panel {
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-card);
+    background: var(--card);
+  }
+
+  /* The portfolio value sits on the page on phones and in a panel on wide screens. */
+  @media (min-width: 1024px) {
+    .hero-panel {
+      border: 1px solid var(--divider);
+      border-radius: var(--radius-card);
+      background: var(--card);
+      padding: var(--card-padding);
+    }
+  }
+
+  .skeleton {
+    border-radius: 6px;
+    background: var(--subtle);
+  }
+
+  .overlay-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 50;
+    background: var(--scrim);
+  }
+
+  /*
+   * Overlays. z-index stays below the paper banner (60), and heights subtract the banner,
+   * so the banner is never covered.
+   */
+  .sheet-surface {
+    position: fixed;
+    z-index: 51;
+    display: flex;
+    flex-direction: column;
+    background: var(--raised);
+    border: 1px solid var(--divider);
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+    inset-inline: 0;
+    padding-inline: var(--safe-left) var(--safe-right);
+    bottom: var(--keyboard-inset, 0px);
+    max-height: calc(100dvh - var(--keyboard-inset, 0px) - var(--banner-height) - 8px);
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    border-bottom: 0;
+  }
+
+  .sheet-surface:focus-visible {
+    outline: none;
+  }
+
+  @media (min-width: 768px) {
+    .sheet-surface[data-desktop="side"] {
+      inset: calc(var(--banner-height) + 8px) calc(var(--safe-right) + 8px) 8px auto;
+      width: min(560px, calc(100vw - 16px));
+      padding-inline: 0;
+      max-height: none;
+      border: 1px solid var(--divider);
+      border-radius: var(--radius-sheet);
+    }
+
+    .sheet-surface[data-desktop="center"] {
+      inset: auto;
+      left: 50%;
+      top: calc(50% + var(--banner-height) / 2);
+      width: min(480px, calc(100vw - 48px));
+      padding-inline: 0;
+      max-height: calc(100dvh - var(--banner-height) - 48px);
+      translate: -50% -50%;
+      border: 1px solid var(--divider);
+      border-radius: var(--radius-sheet);
+    }
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translate3d(var(--enter-x, 0), var(--enter-y, 0), 0);
+    opacity: var(--enter-opacity, 1);
+  }
+}
+
+@keyframes sheet-out {
+  to {
+    transform: translate3d(var(--enter-x, 0), var(--enter-y, 0), 0);
+    opacity: var(--enter-opacity, 1);
+  }
+}
+
+@keyframes skeleton-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@layer components {
+  .skeleton {
+    /* Appears only if loading lasts long enough to notice. No shimmer. */
+    animation: skeleton-in 160ms ease-out 80ms both;
+  }
+
+  .overlay-scrim[data-state="open"] {
+    animation: fade-in 200ms ease-out;
+  }
+
+  .overlay-scrim[data-state="closed"] {
+    animation: fade-out 160ms ease-out forwards;
+  }
+
+  .sheet-surface {
+    --enter-y: 100%;
+  }
+
+  @media (min-width: 768px) {
+    .sheet-surface[data-desktop="side"] {
+      --enter-y: 0;
+      --enter-x: 24px;
+      --enter-opacity: 0;
+    }
+
+    .sheet-surface[data-desktop="center"] {
+      --enter-y: 12px;
+      --enter-opacity: 0;
+    }
+  }
+
+  .sheet-surface[data-state="open"] {
+    animation: sheet-in 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sheet-surface[data-state="closed"] {
+    animation: sheet-out 200ms ease-out forwards;
+  }
+
+  .popover-surface {
+    z-index: 55;
+    background: var(--raised);
+    border: 1px solid var(--divider);
+    border-radius: 12px;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 0.16);
+  }
+
+  .popover-surface:is([data-state="open"], [data-state="delayed-open"], [data-state="instant-open"]) {
+    animation: fade-in 140ms ease-out;
+  }
+
+  .popover-surface[data-state="closed"] {
+    animation: fade-out 120ms ease-out forwards;
+  }
+
+  .disclosure[data-state="open"] > .disclosure-chevron,
+  .disclosure-chevron[data-state="open"] {
+    rotate: 180deg;
+  }
+
+  .disclosure-chevron {
+    transition: rotate 160ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .sheet-surface[data-state="open"] {
+    animation: fade-in 120ms ease-out;
+  }
+
+  .sheet-surface[data-state="closed"] {
+    animation: fade-out 120ms ease-out forwards;
+  }
+
+  .skeleton {
+    animation: none;
+  }
+
+  .spin {
+    animation-duration: 2.4s !important;
+  }
 }
