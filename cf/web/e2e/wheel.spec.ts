@@ -65,12 +65,17 @@ test("two users confirm, screen, propose, approve, and isolate after kill switch
   await page.goto("/kill-switch");
   await page.getByTestId("kill-trip").click();
   await expect(page.getByTestId("kill-dialog")).toBeVisible();
+  await expect(page.getByTestId("kill-confirm")).toBeDisabled();
+  await page.getByTestId("kill-reason").fill("   ");
+  await expect(page.getByTestId("kill-confirm")).toBeDisabled();
+  await page.getByTestId("kill-reason").fill("End-to-end check");
   await page.screenshot({
     path: join(artifacts, "kill-switch-dialog.png"),
     fullPage: true,
   });
   await page.getByTestId("kill-confirm").click();
-  await expect(page.getByTestId("kill-state")).toHaveText("Tripped");
+  await expect(page.getByTestId("kill-state")).toHaveText("Trading stopped");
+  await expect(page.getByTestId("kill-switch")).toContainText("End-to-end check");
 
   await page.goto("/screener");
   await page.getByTestId("put-symbols").fill("F");
@@ -78,7 +83,10 @@ test("two users confirm, screen, propose, approve, and isolate after kill switch
   await page.getByTestId("propose-put-F").click();
   await expect(page.getByTestId("screen-error")).toContainText(/kill switch|refused|fail closed/i);
 
+  await page.getByTestId("more-tab").click();
+  const reloaded = page.waitForEvent("load");
   await page.getByTestId("user-switch").selectOption("bob");
+  await reloaded;
   await page.waitForLoadState("networkidle");
   await confirmBudget(page);
   await page.goto("/approvals");

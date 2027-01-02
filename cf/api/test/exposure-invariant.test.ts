@@ -1,6 +1,6 @@
-import { SELF } from "cloudflare:test";
+import { applyD1Migrations, reset, SELF } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { authHeaders } from "./helpers";
 
 const NOW = "2026-06-15T14:00:00Z";
@@ -80,6 +80,14 @@ async function seedSibling(
   });
   return stub;
 }
+
+// Every account wakes itself once a second. Without this, the accounts of finished
+// tests keep working in the background and can push a later test past its time limit.
+afterEach(async () => {
+  await reset();
+  const bindings = env as unknown as Env;
+  await applyD1Migrations(bindings.DB, bindings.TEST_MIGRATIONS ?? []);
+});
 
 describe("exposure invariant across paths", () => {
   for (const status of COUNTED_STATUSES) {
