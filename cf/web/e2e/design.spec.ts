@@ -1,6 +1,6 @@
 /** Screens, states, accessibility and order safety against fixtures. Broker and market data are made up. */
 import { AxeBuilder } from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -481,16 +481,21 @@ test.describe("behavior", () => {
   test("a sent order that Alpaca later rejects stops reading as sent", async ({ page }) => {
     const first = APPROVALS[0]!.approval_id;
     let status = "pending_approval";
+    let broken = "";
+    const unless = (path: string, body: unknown) =>
+      broken === path ? fail(502, "fetch failed") : body;
     await prepare(page, "dark");
     await mockApi(page, {
-      "GET /api/approvals": () => ({
-        approvals: APPROVALS.map((row) =>
-          row.approval_id === first && status !== "pending_approval" ? { ...row, status: "approved" } : row,
-        ),
-      }),
-      "GET /api/orders": () => ({
-        orders: ORDERS.map((row) => (row.approvalId === first ? { ...row, status } : row)),
-      }),
+      "GET /api/approvals": () =>
+        unless("approvals", {
+          approvals: APPROVALS.map((row) =>
+            row.approval_id === first && status !== "pending_approval" ? { ...row, status: "approved" } : row,
+          ),
+        }),
+      "GET /api/orders": () =>
+        unless("orders", {
+          orders: ORDERS.map((row) => (row.approvalId === first ? { ...row, status } : row)),
+        }),
       [`POST /api/approvals/${first}/approve`]: () => {
         status = "submitted";
         return { status };
@@ -503,7 +508,17 @@ test.describe("behavior", () => {
     status = "rejected";
     await readAgain(page);
     await expect(result).toContainText("This order is no longer active");
-    await expect(page.getByText("Paper order sent")).toHaveCount(0);
+    // A failed refresh must not bring the old answer back.
+    for (const [path, title] of [
+      ["orders", "Orders could not be read"],
+      ["approvals", "Approvals could not be refreshed"],
+    ] as const) {
+      broken = path;
+      await readAgain(page);
+      await expect(page.getByText(title)).toBeVisible();
+      await expect(result).toContainText("This order is no longer active");
+      await expect(page.getByText("Paper order sent")).toHaveCount(0);
+    }
   });
 
   test("a confirmed stop or resume holds even if the next read fails", async ({ page }) => {
@@ -588,6 +603,71 @@ test.describe("behavior", () => {
     await expect(page.getByTestId("propose-put-F")).toBeDisabled();
     await expect(card).toContainText("Trading status is unavailable");
     await expect(card.getByRole("button", { name: "Check again" })).toBeVisible();
+  });
+
+  test("a failed refresh never makes an expired or decided proposal look ready", async ({ page }) => {
+    let status = "pending";
+    let broken = false;
+    const symbols = { b001: "F260717P00012000", b002: "F260717P00012000" };
+    await prepare(page, "dark");
+    await mockApi(page, {
+      "GET /api/approvals": () =>
+        broken
+          ? fail(502, "fetch failed")
+          : {
+              approvals: Object.entries(symbols).map(([approval_id, symbol]) => ({
+                ...APPROVALS[1]!,
+                approval_id,
+                symbol,
+                status,
+                intent_type: approval_id === "b002" ? "close_position" : "sell_put",
+              })),
+            },
+      "POST /api/proposals": (route: Route) => ({
+        status: "pending_approval",
+        approval_id: route.request().postDataJSON().choice === "sell_put" ? "b001" : "b002",
+      }),
+    });
+    const unsure = "Check the ledger before you propose it again.";
+
+    await page.goto("/screener");
+    await screenPuts(page);
+    await page.getByTestId("propose-put-F").click();
+    const result = page.getByTestId("result-F").getByTestId("proposal-result");
+    await expect(result).toContainText("Proposal ready for approval");
+    // The clock alone cannot say that nothing was sent: it may have been approved on another device.
+    broken = true;
+    await page.clock.setFixedTime(new Date(NOW.getTime() + 3_600_000));
+    await readAgain(page);
+    await expect(result).toContainText("This proposal expired");
+    await expect(result).toContainText(unsure);
+    for (const [next, text] of [
+      ["expired", "Nothing was sent."],
+      ["approved", "You already decided this proposal"],
+    ] as const) {
+      status = next;
+      broken = false;
+      await readAgain(page);
+      await expect(result).toContainText(text);
+      broken = true;
+      const failed = page.waitForResponse((reply) => reply.url().endsWith("/api/approvals"));
+      await readAgain(page);
+      await failed;
+      await expect(result).toContainText(text);
+    }
+
+    status = "expired";
+    broken = false;
+    await page.clock.setFixedTime(NOW);
+    await page.goto("/positions");
+    await page.getByTestId("propose-close-F").click();
+    await expect(page.getByText("Close order expired")).toBeVisible();
+    broken = true;
+    const failed = page.waitForResponse((reply) => reply.url().endsWith("/api/approvals"));
+    await readAgain(page);
+    await failed;
+    await expect(page.getByText("Close order expired")).toBeVisible();
+    await expect(page.getByText("Close order proposed")).toHaveCount(0);
   });
 
   test("Enter does not confirm a budget nobody typed", async ({ page }) => {

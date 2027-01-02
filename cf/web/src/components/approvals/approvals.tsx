@@ -133,6 +133,16 @@ function Board({
     latestItem &&
     !behind &&
     (queue.includes(latestItem) || unsent.includes(latestItem) || dismissed.includes(latestItem.id));
+  // A failed refresh must not turn an order known to be dead back into "sent".
+  const lastKnown = buildItems(approvals, orders.data?.orders ?? [], decisions.byId, now, stale).find(
+    (item) => item.id === latest?.approval.approval_id,
+  )?.fate;
+  const latestFate =
+    lastKnown === "sent" || lastKnown === "ended"
+      ? lastKnown
+      : stale
+        ? "unknown"
+        : (latestItem?.fate ?? "unknown");
   const split = queue.length > 1;
 
   return (
@@ -141,7 +151,7 @@ function Board({
         <ResultAlert
           named
           decision={latest}
-          fate={stale ? "unknown" : (latestItem?.fate ?? "unknown")}
+          fate={latestFate}
           className={cn(behind && "max-lg:hidden")}
         />
       )}

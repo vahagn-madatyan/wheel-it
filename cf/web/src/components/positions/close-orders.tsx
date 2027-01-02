@@ -24,6 +24,8 @@ interface CloseOrder {
   waiting: Approval | undefined;
   /** The order proposed here ran out of time before it was approved. */
   expired: boolean;
+  /** It expired by the clock, but the last refresh failed, so it may have been approved elsewhere. */
+  unsure: boolean;
 }
 
 export interface CloseOrders {
@@ -36,7 +38,8 @@ export interface CloseOrders {
 export function useCloseOrders({ now, disabled }: { now: number; disabled: boolean }): CloseOrders {
   const approvals = useResource<ApprovalsResponse>("/api/approvals");
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
-  const list = approvals.error ? [] : (approvals.data?.approvals ?? []);
+  // A failed refresh keeps the last list, so an order that expired is not shown as waiting again.
+  const list = approvals.data?.approvals ?? [];
 
   async function send(underlying: string) {
     const settle = (outcome: Outcome) =>
@@ -68,6 +71,7 @@ export function useCloseOrders({ now, disabled }: { now: number; disabled: boole
             underlyingOf(row.symbol) === underlying,
         ),
         expired: Boolean(created && !decided && !open(created)),
+        unsure: approvals.error != null && created?.status === "pending",
       };
     },
   };
@@ -159,7 +163,7 @@ function FocusWhenLost({ children }: { children: ReactNode }) {
 }
 
 function CloseResult({
-  order: { waiting, expired },
+  order: { waiting, expired, unsure },
   outcome,
 }: {
   order: CloseOrder;
@@ -179,7 +183,9 @@ function CloseResult({
   if (result.status === "pending_approval" && expired) {
     return (
       <Alert title="Close order expired">
-        It was not approved in time, so nothing was sent. You can propose it again.
+        {unsure
+          ? "Check the ledger before you propose it again."
+          : "It was not approved in time, so nothing was sent. You can propose it again."}
       </Alert>
     );
   }

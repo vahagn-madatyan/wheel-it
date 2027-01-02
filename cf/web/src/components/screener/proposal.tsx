@@ -166,7 +166,7 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
     // The pressed button was disabled while sending, which drops keyboard focus.
     if (document.activeElement === document.body) ref.current?.focus({ preventScroll: true });
   }, []);
-  const approval = useQueuedApproval(outcome);
+  const { approval, current } = useQueuedApproval(outcome);
   const now = useNow(1000);
   const shared = { ref, tabIndex: -1, className: cn("outline-none", className) };
   const approvalsLink = (
@@ -199,7 +199,9 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
           data-testid="proposal-result"
           title="This proposal expired"
         >
-          Nothing was sent. You can propose it again.
+          {approval.status === "expired" || current
+            ? "Nothing was sent. You can propose it again."
+            : "Check the ledger before you propose it again."}
         </Alert>
       );
     }
@@ -241,12 +243,18 @@ function OutcomeAlert({ outcome, className }: { outcome: Outcome; className?: st
   );
 }
 
-/** The approval a proposal created, as soon as the approvals list has it. */
-function useQueuedApproval(outcome: Outcome): Approval | undefined {
-  const approvals = useResource<ApprovalsResponse>("/api/approvals");
-  if (outcome.kind !== "queued" || approvals.error) return undefined;
-  const id = outcome.result.approval_id;
-  return approvals.data?.approvals.find((row) => row.approval_id === id);
+/**
+ * The approval a proposal created, as soon as the approvals list has it. A failed refresh keeps the
+ * last one read, because a decision or an expiry cannot be undone. `current` is false then: it may
+ * have been decided elsewhere since.
+ */
+function useQueuedApproval(outcome: Outcome): { approval: Approval | undefined; current: boolean } {
+  const { data, error } = useResource<ApprovalsResponse>("/api/approvals");
+  const id = outcome.kind === "queued" ? outcome.result.approval_id : undefined;
+  return {
+    approval: id ? data?.approvals.find((row) => row.approval_id === id) : undefined,
+    current: error == null,
+  };
 }
 
 /** Names the contract the server picked, when it is known. */
