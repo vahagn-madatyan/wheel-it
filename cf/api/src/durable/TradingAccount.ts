@@ -893,6 +893,7 @@ export class TradingAccount extends DurableObject<Env> {
       }
     }
     await this.persist();
+    await this.scheduleAlarm();
   }
 
   async submitApproved(input: {
@@ -947,6 +948,7 @@ export class TradingAccount extends DurableObject<Env> {
       now: new Date(input.nowIso),
     });
     await this.persist();
+    await this.scheduleAlarm();
     return result;
   }
 
@@ -1015,6 +1017,7 @@ export class TradingAccount extends DurableObject<Env> {
       new Date(nowIso),
     );
     await this.persist();
+    await this.scheduleAlarm();
     return results;
   }
 
@@ -1054,6 +1057,7 @@ export class TradingAccount extends DurableObject<Env> {
       cancelErrors.push(error instanceof Error ? error.message : "open orders unavailable");
     }
     await this.persist();
+    await this.scheduleAlarm();
     return { canceled, cancelErrors };
   }
 
@@ -1146,7 +1150,7 @@ export class TradingAccount extends DurableObject<Env> {
         "reconcile_error",
         error instanceof Error ? error.message : "cannot reconcile",
       );
-      await this.scheduleAlarm();
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
       return;
     }
     const gateway = this.requireGateway();
@@ -1169,8 +1173,40 @@ export class TradingAccount extends DurableObject<Env> {
     await this.scheduleAlarm();
   }
 
+  private needsAlarm(): boolean {
+    const meta = this.readMeta();
+    if (!meta) {
+      return false;
+    }
+    const gateway = this.requireGateway();
+    for (const approval of gateway.approvals.listForUser(meta.userId)) {
+      if (approval.status === "pending" || approval.status === "approved") {
+        return true;
+      }
+    }
+    for (const entry of gateway.ledger.listForUser(meta.userId)) {
+      if (
+        [
+          "pending_approval",
+          "approved",
+          "submitting",
+          "submitted",
+          "accepted",
+          "partially_filled",
+        ].includes(entry.status)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async scheduleAlarm(): Promise<void> {
-    await this.ctx.storage.setAlarm(Date.now() + 1_000);
+    if (this.needsAlarm()) {
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
+      return;
+    }
+    await this.ctx.storage.deleteAlarm();
   }
 }
 
